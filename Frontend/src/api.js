@@ -60,6 +60,87 @@ export const resetPassword = (details) =>
   post("/auth/password/reset", details);
 export const getCurrentUser = () => request("/auth/me");
 export const logout = () => post("/auth/logout", {});
+export const getInvites = () => request("/admin/users");
+export const inviteUser = (details) => post("/admin/users", details);
+export const resendInvite = (userId) =>
+  post(`/admin/users/${encodeURIComponent(userId)}/resend`, {});
+export const acceptInvite = (token) =>
+  request(`/invites/${encodeURIComponent(token)}`);
+export const getWorkspaces = () => request("/workspaces");
+export const createWorkspace = (details) => {
+  if (typeof details === "string") {
+    return post("/workspaces", { name: details, description: "", members: [] });
+  }
+  return post("/workspaces", {
+    name: details.name,
+    description: details.description || "",
+    members: details.members || [],
+  });
+};
+export const archiveWorkspace = (workspaceId) =>
+  post(`/workspaces/${encodeURIComponent(workspaceId)}/archive`, {});
+export const getWorkspaceMembers = (workspaceId) =>
+  request(`/workspaces/${encodeURIComponent(workspaceId)}/members`);
+export const addWorkspaceMember = (workspaceId, details) =>
+  post(`/workspaces/${encodeURIComponent(workspaceId)}/members`, details);
+export const updateWorkspaceMember = (workspaceId, userId, role) =>
+  request(
+    `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`,
+    { method: "PATCH", body: JSON.stringify({ role }) },
+  );
+export const removeWorkspaceMember = (workspaceId, userId) =>
+  request(
+    `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  );
+export const getLinks = (workspaceId) =>
+  request(`/links?workspace_id=${encodeURIComponent(workspaceId)}`);
+export const getLink = (linkId) =>
+  request(`/links/${encodeURIComponent(linkId)}`);
+export const getSharedWithMe = () => request("/shared-with-me");
+export const createLink = (details) => post("/links", details);
+export const updateLink = (linkId, details) =>
+  request(`/links/${encodeURIComponent(linkId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(details),
+  });
+export const deleteLink = (linkId) =>
+  request(`/links/${encodeURIComponent(linkId)}`, { method: "DELETE" });
+export const getTrash = (workspaceId) =>
+  request(`/links/trash?workspace_id=${encodeURIComponent(workspaceId)}`);
+export const restoreLink = (linkId) =>
+  post(`/links/${encodeURIComponent(linkId)}/restore`, {});
+export const getShares = (linkId) =>
+  request(`/links/${encodeURIComponent(linkId)}/shares`);
+export const createShare = (linkId, details) =>
+  post(`/links/${encodeURIComponent(linkId)}/shares`, details);
+export const deleteShare = (linkId, userId) =>
+  request(
+    `/links/${encodeURIComponent(linkId)}/shares/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  );
+
+export async function getQrImage(linkId, format) {
+  const response = await fetch(
+    `/links/${encodeURIComponent(linkId)}/qr.${format}`,
+    { credentials: "include" },
+  );
+  if (!response.ok) {
+    const body = await response.text();
+    let detail = body;
+    try {
+      detail = JSON.parse(body)?.detail || body;
+    } catch {
+      // Response body may be plain text.
+    }
+    const error = new Error(
+      detail || `Request failed with status ${response.status}`,
+    );
+    error.status = response.status;
+    throw error;
+  }
+  return response.blob();
+}
 
 export function magicLogin(token) {
   return request(`/auth/magic?token=${encodeURIComponent(token)}`);

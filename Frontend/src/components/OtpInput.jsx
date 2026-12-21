@@ -1,88 +1,48 @@
-import { useRef } from "react";
-
-function OtpInput({ value = "", onChange, onComplete, disabled = false }) {
-  const inputRefs = useRef([]);
+function OtpInput({ value, onChange, disabled = false }) {
   const digits = value.padEnd(6, " ").slice(0, 6).split("");
 
-  function updateCode(nextDigits) {
-    const nextCode = nextDigits.slice(0, 6).join("");
-    onChange(nextCode);
-
-    if (/^\d{6}$/.test(nextCode)) {
-      onComplete?.(nextCode);
-    }
-  }
-
-  function handleChange(index, inputValue) {
-    const entered = inputValue.replace(/\D/g, "").slice(-6);
-
-    if (entered.length > 1) {
-      const pastedDigits = entered.slice(0, 6).split("");
-      while (pastedDigits.length < 6) pastedDigits.push(" ");
-      updateCode(pastedDigits);
-      inputRefs.current[Math.min(entered.length, 5)]?.focus();
-      return;
-    }
-
-    const nextDigits = [...digits];
-    nextDigits[index] = entered || " ";
-    updateCode(nextDigits);
-
-    if (entered && index < 5) {
-      inputRefs.current[index + 1]?.focus();
+  function handleChange(index, nextChar) {
+    const cleaned = nextChar.replace(/\D/g, "");
+    const chars = value.padEnd(6, "").split("");
+    chars[index] = cleaned.slice(-1);
+    onChange(chars.join("").replace(/\s/g, "").slice(0, 6));
+    if (cleaned && index < 5) {
+      const next = document.getElementById(`otp-digit-${index + 1}`);
+      if (next) next.focus();
     }
   }
 
   function handleKeyDown(index, event) {
-    if (event.key === "Backspace" && digits[index] === " " && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-    if (event.key === "ArrowLeft" && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-    if (event.key === "ArrowRight" && index < 5) {
-      inputRefs.current[index + 1]?.focus();
+    if (event.key === "Backspace" && !digits[index].trim() && index > 0) {
+      const prev = document.getElementById(`otp-digit-${index - 1}`);
+      if (prev) prev.focus();
     }
   }
 
   function handlePaste(event) {
-    const pastedCode = event.clipboardData
+    event.preventDefault();
+    const pasted = event.clipboardData
       .getData("text")
       .replace(/\D/g, "")
       .slice(0, 6);
-
-    if (pastedCode) {
-      event.preventDefault();
-      const nextDigits = pastedCode.split("");
-      while (nextDigits.length < 6) nextDigits.push(" ");
-      updateCode(nextDigits);
-      inputRefs.current[Math.min(pastedCode.length, 5)]?.focus();
-    }
+    if (pasted) onChange(pasted);
   }
 
   return (
-    <div
-      role="group"
-      aria-label="Six-digit verification code"
-      className="flex justify-between gap-2"
-    >
-      {Array.from({ length: 6 }, (_, index) => (
+    <div className="grid grid-cols-6 gap-2" onPaste={handlePaste}>
+      {digits.map((digit, index) => (
         <input
           key={index}
-          ref={(element) => {
-            inputRefs.current[index] = element;
-          }}
-          aria-label={`Code digit ${index + 1}`}
-          autoComplete={index === 0 ? "one-time-code" : "off"}
+          id={`otp-digit-${index}`}
+          type="text"
           inputMode="numeric"
-          pattern="[0-9]*"
-          maxLength={index === 0 ? 6 : 1}
-          value={digits[index] === " " ? "" : digits[index]}
+          maxLength={1}
           disabled={disabled}
+          value={digit.trim()}
           onChange={(event) => handleChange(index, event.target.value)}
           onKeyDown={(event) => handleKeyDown(index, event)}
-          onPaste={handlePaste}
-          className="h-12 min-w-0 flex-1 rounded-lg border border-slate-300 text-center text-lg font-semibold text-slate-900 outline-none focus:border-indigo-600 focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-100"
+          aria-label={`Digit ${index + 1}`}
+          className="snip-input font-mono-code h-12 text-center text-lg font-medium"
         />
       ))}
     </div>

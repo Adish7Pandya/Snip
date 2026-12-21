@@ -1,62 +1,56 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Loader2 } from "lucide-react";
 import { magicLogin } from "../api.js";
 import Alert from "../components/Alert.jsx";
 import AuthLayout from "../components/AuthLayout.jsx";
-import Button from "../components/Button.jsx";
 
 function MagicPage() {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const token = params.get("token") || "";
   const [error, setError] = useState("");
-  const requestRef = useRef(null);
 
   useEffect(() => {
-    let active = true;
     if (!token) {
-      setError("This sign-in link is invalid or has expired.");
-      return () => { active = false; };
+      setError("Sign-in token is missing. Request a new magic link.");
+      return;
     }
-    if (!requestRef.current || requestRef.current.token !== token) {
-      requestRef.current = { token, promise: magicLogin(token) };
-    }
-    requestRef.current.promise
+
+    let cancelled = false;
+    magicLogin(token)
       .then(() => {
-        if (active) window.location.replace("/home");
+        if (!cancelled) navigate("/home", { replace: true });
       })
-      .catch(() => {
-        if (active) setError("This sign-in link is invalid or has expired.");
+      .catch((err) => {
+        if (!cancelled) setError(err.message || "Invalid or expired magic link.");
       });
-    return () => { active = false; };
-  }, [token]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, navigate]);
 
   return (
-    <AuthLayout>
-      {!error ? (
-        <div className="py-4 text-center">
-          <div
-            className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-indigo-100 border-t-indigo-700"
-            role="status"
-            aria-label="Signing you in"
-          />
-          <h1 className="mt-5 text-xl font-semibold text-slate-900">
-            Signing you in...
-          </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            This will only take a moment.
-          </p>
-        </div>
+    <AuthLayout
+      title={error ? "Magic link failed" : "Signing you in"}
+      subtitle={
+        error
+          ? "This sign-in link cannot be used."
+          : "Verifying your one-time sign-in token."
+      }
+      footer={
+        <Link to="/login" className="font-medium text-[var(--jet-black)] hover:underline">
+          Back to sign in
+        </Link>
+      }
+    >
+      {error ? (
+        <Alert type="error">{error}</Alert>
       ) : (
-        <div className="text-center">
-          <h1 className="text-2xl font-semibold text-slate-900">
-            Link expired
-          </h1>
-          <Alert type="error" className="mt-4">
-            {error}
-          </Alert>
-          <Link to="/login" className="mt-5 inline-block w-full">
-            <Button className="w-full">Back to sign in</Button>
-          </Link>
+        <div className="flex items-center justify-center gap-2.5 py-6 text-sm text-[var(--blue-slate)]">
+          <Loader2 size={18} strokeWidth={1.75} className="animate-spin" aria-hidden="true" />
+          <span>Please wait...</span>
         </div>
       )}
     </AuthLayout>

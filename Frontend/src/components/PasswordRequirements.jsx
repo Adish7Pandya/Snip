@@ -1,51 +1,44 @@
-const rules = [
-  ["length", "At least 12 characters"],
-  ["case", "Uppercase and lowercase letters"],
-  ["number", "At least one number"],
-  ["symbol", "At least one symbol"],
-];
+import { Check, Circle } from "lucide-react";
 
-export function getPasswordChecks(password) {
-  return {
-    length: password.length >= 12 && password.length <= 72,
-    case: /[a-z]/.test(password) && /[A-Z]/.test(password),
-    number: /\d/.test(password),
-    symbol: /[^A-Za-z0-9]/.test(password),
-  };
-}
-
-function PasswordRequirements({ password }) {
-  const checks = getPasswordChecks(password);
-  const score = Object.values(checks).filter(Boolean).length;
+function PasswordRequirements({ password = "", email = "" }) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const checks = [
+    {
+      label: "At least 12 characters",
+      passed: password.length >= 12,
+    },
+    {
+      label: "Maximum 72 characters",
+      passed: password.length > 0 && password.length <= 72,
+    },
+    {
+      label: "Not the same as your email",
+      passed:
+        password.length > 0 &&
+        (!normalizedEmail || password.toLowerCase() !== normalizedEmail),
+    },
+  ];
 
   return (
-    <div className="mt-3">
-      <div
-        className="h-1.5 overflow-hidden rounded-full bg-slate-100"
-        role="meter"
-        aria-label="Password strength"
-        aria-valuemin={0}
-        aria-valuemax={4}
-        aria-valuenow={score}
-      >
-        <div
-          className={`h-full rounded-full transition-all ${
-            score < 2 ? "bg-red-500" : score < 4 ? "bg-amber-500" : "bg-green-600"
+    <ul className="space-y-1.5 pt-1" aria-label="Password requirements">
+      {checks.map((item) => (
+        <li
+          key={item.label}
+          className={`flex items-center gap-2 text-xs transition-colors ${
+            item.passed
+              ? "font-medium text-[var(--jet-black)]"
+              : "text-[var(--blue-slate)]"
           }`}
-          style={{ width: `${score * 25}%` }}
-        />
-      </div>
-      <ul className="mt-3 grid gap-1.5 text-xs text-slate-500 sm:grid-cols-2">
-        {rules.map(([key, label]) => (
-          <li key={key} className={checks[key] ? "text-green-700" : ""}>
-            <span aria-hidden="true" className="mr-1.5">
-              {checks[key] ? "✓" : "○"}
-            </span>
-            {label}
-          </li>
-        ))}
-      </ul>
-    </div>
+        >
+          {item.passed ? (
+            <Check size={13} strokeWidth={2} aria-hidden="true" />
+          ) : (
+            <Circle size={13} strokeWidth={1.75} aria-hidden="true" />
+          )}
+          <span>{item.label}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

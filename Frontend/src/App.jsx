@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import DesignPage from "./pages/DesignPage.jsx";
 import ForgotPage from "./pages/ForgotPage.jsx";
 import HomePage from "./pages/HomePage.jsx";
 import LoginPage from "./pages/LoginPage.jsx";
@@ -24,6 +25,7 @@ function App() {
         <Route path="/link-not-found" element={<PublicErrorPage />} />
         <Route path="/link-gone" element={<PublicErrorPage expired />} />
         <Route path="/home" element={<HomePage />} />
+        <Route path="/design" element={<DesignPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     </BrowserRouter>

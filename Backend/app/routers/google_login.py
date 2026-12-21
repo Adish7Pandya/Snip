@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import logging
 import os
 import secrets
 import time
@@ -11,10 +12,12 @@ import requests
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
+from app.core.config import FRONTEND_URL
 from app.core.database import pool
 from app.core.security import SECRET, start_session
 
 router = APIRouter(prefix="/auth/google")
+logger = logging.getLogger(__name__)
 
 DISCOVERY_URL = "https://accounts.google.com/.well-known/openid-configuration"
 GOOGLE_ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
@@ -121,8 +124,9 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
         claims = jwt.decode(
             id_token, key, algorithms=["RS256"], audience=client_id,
             options={"require": ["iss", "sub", "aud", "exp", "iat"]}, leeway=60)
-    except jwt.PyJWTError:
-        raise HTTPException(400, "invalid ID token")
+    except jwt.PyJWTError as error:
+        logger.warning("Google ID token validation failed: %s", error)
+        raise HTTPException(400, "invalid ID token; check backend logs") from error
 
     if claims["iss"] not in GOOGLE_ISSUERS:
         raise HTTPException(400, "invalid issuer")
@@ -151,9 +155,10 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
                                  "ask your admin")
 
     # from here it is the same as every other login: JWT, sessions row, cookie
-    response = RedirectResponse(
-        os.getenv("GOOGLE_SUCCESS_URL", "http://localhost:8000/auth/me"),
-        status_code=302)
+    success_url = os.getenv("GOOGLE_SUCCESS_URL") or (
+        f"{FRONTEND_URL.rstrip('/')}/home"
+    )
+    response = RedirectResponse(success_url, status_code=302)
     start_session(response, user["id"])
     response.delete_cookie("google_flow")
     return response

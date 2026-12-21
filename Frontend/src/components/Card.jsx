@@ -1,10 +1,11 @@
-function Card({ children, className = "" }) {
+function Card({ interactive = false, className = "", children, ...props }) {
   return (
-    <section
-      className={`rounded-2xl border border-slate-200 bg-white p-6 shadow-card sm:p-8 ${className}`}
+    <div
+      className={`snip-card ${interactive ? "snip-card-interactive" : ""} ${className}`}
+      {...props}
     >
       {children}
-    </section>
+    </div>
   );
 }
 

@@ -54,3 +54,13 @@ def send_reset_link(email, token):
         f"It works once and expires in {MINUTES['reset']} minutes.\n"
         "Didn't ask for it? Ignore this email, your password stays the same.",
     )
+
+
+def send_invite(email, token):
+    link = f"{config.FRONTEND_URL}/invite/accept?token={token}"
+    send_mail(
+        email,
+        "Your Snip invite",
+        f"Accept your invitation:\n{link}\n\n"
+        "This invite works once and expires in 24 hours.",
+    )

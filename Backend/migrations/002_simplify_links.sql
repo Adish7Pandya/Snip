@@ -1,0 +1,10 @@
+BEGIN;
+
+DROP TABLE IF EXISTS clicks;
+
+ALTER TABLE links
+  DROP COLUMN IF EXISTS tags,
+  DROP COLUMN IF EXISTS deleted_at,
+  DROP COLUMN IF EXISTS deleted_by;
+
+COMMIT;

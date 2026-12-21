@@ -1,27 +1,40 @@
 import { useState } from "react";
-import Field from "./Field.jsx";
+import { Eye, EyeOff } from "lucide-react";
 
-function PasswordField({ id = "password", label = "Password", ...props }) {
+function PasswordField({ id, label, hint, className = "", ...props }) {
   const [visible, setVisible] = useState(false);
 
   return (
-    <div className="relative">
-      <Field
-        id={id}
-        label={label}
-        type={visible ? "text" : "password"}
-        className="[&_input]:pr-16"
-        {...props}
-      />
-      <button
-        type="button"
-        aria-label={visible ? "Hide password" : "Show password"}
-        aria-pressed={visible}
-        onClick={() => setVisible(!visible)}
-        className="absolute right-3 top-9 rounded px-1 py-1 text-xs font-medium text-slate-600 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-      >
-        {visible ? "Hide" : "Show"}
-      </button>
+    <div className={`space-y-1.5 ${className}`}>
+      {label && (
+        <label
+          htmlFor={id}
+          className="block text-xs font-medium text-[var(--jet-black)]"
+        >
+          {label}
+        </label>
+      )}
+      <div className="relative">
+        <input
+          id={id}
+          type={visible ? "text" : "password"}
+          className="snip-input pr-10"
+          {...props}
+        />
+        <button
+          type="button"
+          onClick={() => setVisible((prev) => !prev)}
+          aria-label={visible ? "Hide password" : "Show password"}
+          className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-[var(--r-control-inner)] text-[var(--blue-slate)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--jet-black)]"
+        >
+          {visible ? (
+            <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <Eye size={16} strokeWidth={1.75} aria-hidden="true" />
+          )}
+        </button>
+      </div>
+      {hint && <p className="text-xs text-[var(--blue-slate)]">{hint}</p>}
     </div>
   );
 }

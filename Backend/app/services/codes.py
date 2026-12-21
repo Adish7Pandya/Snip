@@ -41,22 +41,40 @@ def save_code(db, user_id, purpose, code):
 
 
 def check_otp(db, email, code):
-    # count the try first; only MAX_TRIES are allowed
+    # Read the OTP first so expired and too-many-attempt codes can be
+    # returned to the caller with a different result.
     row = db.execute(
-        "UPDATE email_codes c SET attempts = attempts + 1 FROM users u "
-        "WHERE c.user_id = u.id AND u.email = %s AND c.purpose = 'otp' "
-        "AND c.expires_at > now() AND c.attempts < %s "
-        "RETURNING c.user_id, c.code_hash",
-        (email.lower(), MAX_TRIES),
+        "SELECT c.user_id, c.code_hash, c.attempts, "
+        "(c.expires_at <= now()) AS expired "
+        "FROM email_codes c JOIN users u ON u.id = c.user_id "
+        "WHERE u.email = %s AND c.purpose = 'otp'",
+        (email.lower(),),
     ).fetchone()
 
-    # compare_digest doesn't leak information through timing
-    if not row or not hmac.compare_digest(row["code_hash"], hash_code(code)):
-        return None
+    if not row:
+        return "invalid", None
 
-    db.execute("DELETE FROM email_codes WHERE user_id = %s AND purpose = 'otp'",
-               (row["user_id"],))  # works only once
-    return row["user_id"]
+    if row["expired"]:
+        db.execute("DELETE FROM email_codes WHERE user_id = %s AND purpose = 'otp'",
+                   (row["user_id"],))
+        return "expired", None
+
+    # A correct code is accepted before counting a wrong attempt.
+    if hmac.compare_digest(row["code_hash"], hash_code(code)):
+        db.execute("DELETE FROM email_codes WHERE user_id = %s AND purpose = 'otp'",
+                   (row["user_id"],))
+        return "ok", row["user_id"]
+
+    attempts = row["attempts"] + 1
+    if attempts > MAX_TRIES:
+        db.execute("DELETE FROM email_codes WHERE user_id = %s AND purpose = 'otp'",
+                   (row["user_id"],))
+        return "invalidated", None
+
+    db.execute("UPDATE email_codes SET attempts = %s "
+               "WHERE user_id = %s AND purpose = 'otp'",
+               (attempts, row["user_id"]))
+    return "wrong", None
 
 
 def use_token(db, purpose, token):

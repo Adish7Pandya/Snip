@@ -1,106 +1,84 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
 import { resetPassword } from "../api.js";
 import Alert from "../components/Alert.jsx";
 import AuthLayout from "../components/AuthLayout.jsx";
 import Button from "../components/Button.jsx";
 import PasswordField from "../components/PasswordField.jsx";
-import PasswordRequirements, {
-  getPasswordChecks,
-} from "../components/PasswordRequirements.jsx";
+import PasswordRequirements from "../components/PasswordRequirements.jsx";
 
 function ResetPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const token = params.get("token") || "";
   const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState(false);
-  const passwordIsValid = Object.values(getPasswordChecks(password)).every(Boolean);
+  const [done, setDone] = useState(false);
 
-  async function submit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     setError("");
-    if (!token) {
-      setError("This reset link is invalid or has expired. Request a new one.");
-      return;
-    }
-    if (password !== confirm) {
-      setError("The passwords do not match.");
-      return;
-    }
-    setLoading(true);
+    setBusy(true);
+
     try {
       await resetPassword({ token, new_password: password });
-      setSuccess(true);
-      window.setTimeout(
-        () => navigate("/login", { replace: true, state: { message: "Password changed, log in again." } }),
-        1200,
-      );
-    } catch (requestError) {
-      setError(requestError.status === 400 ? "This reset link is invalid or has expired." : requestError.message);
+      setDone(true);
+    } catch (err) {
+      setError(err.message);
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
   return (
-    <AuthLayout>
-      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-        Choose a new password
-      </h1>
-      <p className="mt-2 text-sm text-slate-500">
-        Make sure it’s strong and different from your old password.
-      </p>
-      {!token && (
-        <Alert type="warning" className="mt-5">
-          This reset link is missing its token. Request a new reset link.
-        </Alert>
-      )}
-      <form className="mt-6 space-y-4" onSubmit={submit}>
-        <div>
-          <PasswordField
-            id="password"
-            label="New password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            required
-            maxLength={72}
-          />
-          <PasswordRequirements password={password} />
-        </div>
-        <PasswordField
-          id="confirm"
-          label="Confirm new password"
-          autoComplete="new-password"
-          value={confirm}
-          onChange={(event) => setConfirm(event.target.value)}
-          required
-          maxLength={72}
-        />
-        {error && <Alert type="error">{error}</Alert>}
-        {success && (
-          <Alert type="success">Password changed. Taking you back to sign in...</Alert>
-        )}
-        <Button
-          type="submit"
-          className="w-full"
-          loading={loading}
-          loadingText="Updating password..."
-          disabled={!token || !passwordIsValid || password !== confirm || success}
-          success={success}
-        >
-          Update password
-        </Button>
-      </form>
-      <p className="mt-5 text-center text-sm">
-        <Link className="font-semibold text-indigo-700 hover:text-indigo-900" to="/login">
+    <AuthLayout
+      title="Set a new password"
+      subtitle="All other active sessions will be signed out after you update your password."
+      footer={
+        <Link to="/login" className="font-medium text-[var(--jet-black)] hover:underline">
           Back to sign in
         </Link>
-      </p>
+      }
+    >
+      {done ? (
+        <div className="space-y-4">
+          <Alert type="success">
+            Password updated. Sign in with your new password to continue.
+          </Alert>
+          <Button fullWidth onClick={() => navigate("/login")}>
+            <span>Go to sign in</span>
+            <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Alert type="error">{error}</Alert>
+          {!token && (
+            <Alert type="error">
+              Reset token is missing from the link. Request a new password reset email.
+            </Alert>
+          )}
+          <div>
+            <PasswordField
+              id="reset-password"
+              label="New password"
+              placeholder="Minimum 12 characters"
+              required
+              minLength={12}
+              maxLength={72}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <PasswordRequirements password={password} />
+          </div>
+          <Button type="submit" fullWidth busy={busy} disabled={!token}>
+            <span>Update password</span>
+            <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+        </form>
+      )}
     </AuthLayout>
   );
 }

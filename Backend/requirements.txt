@@ -5,3 +5,7 @@ python-dotenv
 bcrypt
 PyJWT
 requests
+boto3
+qrcode[pil]
+redis
+pika

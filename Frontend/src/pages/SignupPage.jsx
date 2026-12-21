@@ -1,128 +1,109 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
 import { signup } from "../api.js";
 import Alert from "../components/Alert.jsx";
 import AuthLayout from "../components/AuthLayout.jsx";
 import Button from "../components/Button.jsx";
 import Field from "../components/Field.jsx";
 import PasswordField from "../components/PasswordField.jsx";
-import PasswordRequirements, {
-  getPasswordChecks,
-} from "../components/PasswordRequirements.jsx";
+import PasswordRequirements from "../components/PasswordRequirements.jsx";
 
 function SignupPage() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({
-    full_name: "",
-    email: "",
-    tenant_name: "",
-    password: "",
-  });
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  function update(event) {
-    setForm({ ...form, [event.target.name]: event.target.value });
-  }
-
-  async function submit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     setError("");
-    setLoading(true);
+    setBusy(true);
+
     try {
-      await signup(form);
-      navigate(`/verify?email=${encodeURIComponent(form.email)}&mode=signup`);
-    } catch (requestError) {
-      setError(requestError.message);
+      await signup({
+        full_name: fullName,
+        company_name: companyName,
+        email,
+        password,
+      });
+      navigate(`/verify?email=${encodeURIComponent(email)}`);
+    } catch (err) {
+      setError(err.message);
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
-  const passwordIsValid = Object.values(getPasswordChecks(form.password)).every(
-    Boolean,
-  );
-
   return (
-    <AuthLayout>
-      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-        Create your account
-      </h1>
-      <p className="mt-2 text-sm text-slate-500">
-        Set up your company account. We’ll send you a code to verify your email.
-      </p>
-      <form className="mt-6 space-y-4" onSubmit={submit}>
+    <AuthLayout
+      title="Create your company"
+      subtitle="Your work email domain identifies your team. Personal domains are not allowed."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link to="/login" className="font-medium text-[var(--jet-black)] hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Alert type="error">{error}</Alert>
+
         <Field
-          id="full_name"
-          name="full_name"
+          id="signup-name"
           label="Full name"
-          autoComplete="name"
-          value={form.full_name}
-          onChange={update}
+          type="text"
+          placeholder="Priya Raman"
           required
+          value={fullName}
+          onChange={(e) => setFullName(e.target.value)}
         />
+
         <Field
-          id="email"
-          name="email"
-          label="Email"
-          type="email"
-          autoComplete="email"
-          helperText="Use an email address you can access."
-          value={form.email}
-          onChange={update}
-          required
-        />
-        <Field
-          id="tenant_name"
-          name="tenant_name"
+          id="signup-company"
           label="Company name"
-          autoComplete="organization"
-          value={form.tenant_name}
-          onChange={update}
+          type="text"
+          placeholder="Acme Retail"
           required
+          value={companyName}
+          onChange={(e) => setCompanyName(e.target.value)}
         />
+
+        <Field
+          id="signup-email"
+          label="Work email"
+          type="email"
+          placeholder="priya@acme.in"
+          hint="Use your company domain, not gmail.com, yahoo.com, or outlook.com."
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+
         <div>
           <PasswordField
-            id="password"
-            name="password"
+            id="signup-password"
             label="Password"
-            autoComplete="new-password"
-            value={form.password}
-            onChange={update}
+            placeholder="Minimum 12 characters"
             required
+            minLength={12}
             maxLength={72}
-            helperText="Use a strong password for your Snip account."
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
           />
-          <PasswordRequirements password={form.password} />
+          <PasswordRequirements password={password} email={email} />
         </div>
-        <label className="flex items-start gap-2 text-sm text-slate-600">
-          <input
-            type="checkbox"
-            checked={acceptedTerms}
-            onChange={(event) => setAcceptedTerms(event.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-500"
-            required
-          />
-          <span>I agree to the terms and privacy policy.</span>
-        </label>
-        {error && <Alert type="error">{error}</Alert>}
-        <Button
-          type="submit"
-          className="w-full"
-          loading={loading}
-          loadingText="Creating account..."
-          disabled={!acceptedTerms || !passwordIsValid}
-        >
-          Create account
+
+        <Button type="submit" fullWidth busy={busy}>
+          <span>Create account</span>
+          <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
         </Button>
       </form>
-      <p className="mt-5 text-center text-sm text-slate-600">
-        Already have an account?{" "}
-        <Link className="font-semibold text-indigo-700 hover:text-indigo-900" to="/login">
-          Sign in
-        </Link>
-      </p>
     </AuthLayout>
   );
 }

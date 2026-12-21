@@ -6,6 +6,11 @@ export default defineConfig({
   server: {
     proxy: {
       "/auth": "http://localhost:8000",
+      "/admin": "http://localhost:8000",
+      "/invites": "http://localhost:8000",
+      "/workspaces": "http://localhost:8000",
+      "/links": "http://localhost:8000",
+      "/shared-with-me": "http://localhost:8000",
     },
   },
 });

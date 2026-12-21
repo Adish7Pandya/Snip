@@ -1,19 +1,30 @@
-const styles = {
-  success: "border-green-200 bg-green-50 text-green-800",
-  warning: "border-amber-200 bg-amber-50 text-amber-800",
-  error: "border-red-200 bg-red-50 text-red-800",
-  info: "border-indigo-200 bg-indigo-50 text-indigo-800",
-};
+import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 
 function Alert({ type = "info", children, className = "" }) {
-  const role = type === "error" ? "alert" : "status";
+  if (!children) return null;
+
+  const isError = type === "error";
+  const isSuccess = type === "success";
+  const Icon = isError ? AlertCircle : isSuccess ? CheckCircle2 : Info;
 
   return (
     <div
-      role={role}
-      className={`rounded-lg border px-3.5 py-3 text-sm ${styles[type] || styles.info} ${className}`}
+      role={isError ? "alert" : "status"}
+      className={`flex items-start gap-2.5 rounded-[var(--r-control)] border px-3.5 py-3 text-sm leading-5 animate-fade-in ${
+        isError
+          ? "border-[var(--jet-black)] bg-[var(--jet-black)] text-[var(--light-cyan)]"
+          : isSuccess
+            ? "border-[var(--blue-slate)] bg-[var(--light-cyan)] text-[var(--jet-black)]"
+            : "border-[var(--cool-steel)] bg-[var(--surface-subtle)] text-[var(--blue-slate)]"
+      } ${className}`}
     >
-      {children}
+      <Icon
+        size={16}
+        strokeWidth={1.75}
+        className="mt-0.5 shrink-0"
+        aria-hidden="true"
+      />
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
 }

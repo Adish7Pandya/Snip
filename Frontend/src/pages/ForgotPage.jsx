@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
 import { requestPasswordReset } from "../api.js";
 import Alert from "../components/Alert.jsx";
 import AuthLayout from "../components/AuthLayout.jsx";
@@ -8,58 +9,55 @@ import Field from "../components/Field.jsx";
 
 function ForgotPage() {
   const [email, setEmail] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [sent, setSent] = useState(false);
+  const [info, setInfo] = useState("");
 
-  async function submit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     setError("");
-    setSent(false);
-    setLoading(true);
+    setInfo("");
+    setBusy(true);
+
     try {
-      await requestPasswordReset(email);
-      setSent(true);
-    } catch (requestError) {
-      setError(requestError.message);
+      const res = await requestPasswordReset(email);
+      setInfo(res?.message || "If the email exists, a reset link was sent.");
+    } catch (err) {
+      setError(err.message);
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
   return (
-    <AuthLayout>
-      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-        Reset your password
-      </h1>
-      <p className="mt-2 text-sm leading-6 text-slate-500">
-        Enter your email. If the email exists, a reset link will be sent.
-      </p>
-      <form className="mt-6 space-y-4" onSubmit={submit}>
-        <Field
-          id="email"
-          label="Email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          required
-        />
-        {error && <Alert type="error">{error}</Alert>}
-        {sent && (
-          <Alert type="success">
-            If the email exists, a reset link was sent. Check your inbox.
-          </Alert>
-        )}
-        <Button type="submit" className="w-full" loading={loading} loadingText="Sending link...">
-          Send reset link
-        </Button>
-      </form>
-      <p className="mt-5 text-center text-sm">
-        <Link className="font-semibold text-indigo-700 hover:text-indigo-900" to="/login">
+    <AuthLayout
+      title="Reset your password"
+      subtitle="Enter your work email and we will send a single-use reset link."
+      footer={
+        <Link to="/login" className="font-medium text-[var(--jet-black)] hover:underline">
           Back to sign in
         </Link>
-      </p>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Alert type="error">{error}</Alert>
+        <Alert type="success">{info}</Alert>
+
+        <Field
+          id="forgot-email"
+          label="Work email"
+          type="email"
+          placeholder="you@company.com"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+
+        <Button type="submit" fullWidth busy={busy}>
+          <span>Send reset link</span>
+          <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      </form>
     </AuthLayout>
   );
 }

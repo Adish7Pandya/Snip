@@ -1,78 +1,179 @@
-import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  ExternalLink,
+  Link2Off,
+  Loader2,
+  Trash2,
+} from "lucide-react";
+import { acceptInvite } from "../api.js";
 import Alert from "../components/Alert.jsx";
+import AuthLayout from "../components/AuthLayout.jsx";
 import Button from "../components/Button.jsx";
-import Field from "../components/Field.jsx";
-import PasswordField from "../components/PasswordField.jsx";
-import PasswordRequirements, { getPasswordChecks } from "../components/PasswordRequirements.jsx";
-import Logo from "../components/Logo.jsx";
+import CustomShortLinkBox from "../components/CustomShortLinkBox.jsx";
 
-const STORAGE_KEY = "snip:workspace-demo";
+export function InviteAcceptPage() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const token = params.get("token") || "";
+  const [status, setStatus] = useState("loading");
+  const [message, setMessage] = useState("");
 
-function PublicShell({ eyebrow, title, children }) {
-  return <main className="public-page"><header><Logo /></header><section className="public-card"><span className="public-symbol">↗</span><p className="public-eyebrow">{eyebrow}</p><h1>{title}</h1>{children}</section><footer>Links made simple with Snip</footer></main>;
+  useEffect(() => {
+    if (!token) {
+      setStatus("error");
+      setMessage("Invite token is missing. Ask your admin for a fresh invite link.");
+      return;
+    }
+
+    let cancelled = false;
+    acceptInvite(token)
+      .then(() => {
+        if (!cancelled) {
+          setStatus("ok");
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setStatus("error");
+          setMessage(
+            error.message || "This invite link is no longer valid. Ask your admin to resend.",
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  return (
+    <AuthLayout
+      title={
+        status === "loading"
+          ? "Accepting invite"
+          : status === "ok"
+            ? "Welcome to Snip"
+            : "Invite unavailable"
+      }
+      subtitle={
+        status === "loading"
+          ? "Verifying your one-time invite link."
+          : status === "ok"
+            ? "Your email is verified and your session is active."
+            : "This link cannot be used."
+      }
+    >
+      {status === "loading" && (
+        <div className="flex items-center justify-center gap-2.5 py-6 text-sm text-[var(--blue-slate)]">
+          <Loader2 size={18} strokeWidth={1.75} className="animate-spin" aria-hidden="true" />
+          <span>Checking invite link...</span>
+        </div>
+      )}
+
+      {status === "ok" && (
+        <div className="space-y-4">
+          <Alert type="success">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <CheckCircle2 size={15} strokeWidth={1.75} aria-hidden="true" />
+              Account verified. You are signed in.
+            </span>
+          </Alert>
+          <Button fullWidth onClick={() => navigate("/home")}>
+            <span>Go to workspace</span>
+            <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+
+      {status === "error" && (
+        <div className="space-y-4">
+          <Alert type="error">
+            <span className="inline-flex items-center gap-1.5">
+              <AlertCircle size={15} strokeWidth={1.75} aria-hidden="true" />
+              {message}
+            </span>
+          </Alert>
+          <Link to="/login" className="snip-btn snip-btn-secondary w-full">
+            Back to sign in
+          </Link>
+        </div>
+      )}
+    </AuthLayout>
+  );
 }
 
 export function PublicPreviewPage() {
   const { code = "" } = useParams();
-  let link;
-  try {
-    const data = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}");
-    link = (data.links || []).find((item) => item.code === code);
-  } catch {
-    link = undefined;
-  }
 
-  if (!link) return <PublicErrorPage expired={false} />;
-  if (link.status === "trash") return <PublicErrorPage expired />;
-  let destination;
-  try {
-    destination = new URL(link.destination);
-    if (!["http:", "https:"].includes(destination.protocol)) return <PublicErrorPage />;
-  } catch {
-    return <PublicErrorPage />;
-  }
-
-  return <PublicShell eyebrow="LINK PREVIEW" title={link.title}>
-    <p className="public-copy">You’re about to visit an external website. Take a moment to check where this link goes.</p>
-    <div className="public-destination"><span className="public-destination-icon">{destination.hostname[0].toUpperCase()}</span><div><strong>{destination.hostname}</strong><span>{link.destination}</span></div></div>
-    <a className="snip-button snip-button-primary public-continue" href={link.destination} target="_blank" rel="noreferrer">Continue to destination <span>↗</span></a>
-    <p className="public-fine-print">This link has received {new Intl.NumberFormat().format(link.clicks || 0)} clicks.</p>
-  </PublicShell>;
+  return (
+    <AuthLayout
+      title={`snip.to/${code}+`}
+      subtitle="Link preview is not yet available from the backend API."
+      footer={
+        <Link to="/login" className="font-medium text-[var(--jet-black)] hover:underline">
+          Go to Snip
+        </Link>
+      }
+    >
+      <div className="space-y-4">
+        <CustomShortLinkBox
+          prefix="snip.to/"
+          value={code}
+          readOnly
+          showCopy
+          ariaLabel="Short link preview"
+        />
+        <Alert type="info">
+          Opening this short code directly redirects through the backend server when active.
+        </Alert>
+        <a
+          href={`/${encodeURIComponent(code)}`}
+          className="snip-btn snip-btn-primary w-full"
+        >
+          <span>Continue to destination</span>
+          <ExternalLink size={15} strokeWidth={1.75} aria-hidden="true" />
+        </a>
+      </div>
+    </AuthLayout>
+  );
 }
 
 export function PublicErrorPage({ expired = false }) {
-  return <PublicShell eyebrow={expired ? "LINK EXPIRED" : "LINK NOT FOUND"} title={expired ? "This link is no longer available" : "We couldn’t find that link"}>
-    <p className="public-copy">{expired ? "The owner removed this link or it has passed its retention period." : "The short link may be incorrect, or it may have been removed."}</p>
-    <Link className="public-back-link" to="/login">Go to Snip</Link>
-  </PublicShell>;
+  const Icon = expired ? Trash2 : Link2Off;
+
+  return (
+    <AuthLayout
+      title={expired ? "This link was turned off" : "This link does not exist"}
+      subtitle={
+        expired
+          ? "The owner moved this short link to Trash. It may come back if restored within 30 days."
+          : "This short link could not be found. Check the spelling and try again."
+      }
+    >
+      <div className="space-y-5">
+        <div className="snip-card-inner flex items-center gap-3">
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--r-control)] bg-[var(--jet-black)] text-[var(--light-cyan)]">
+            <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="font-mono-code text-xs font-medium text-[var(--jet-black)]">
+              {expired ? "HTTP 410 Gone" : "HTTP 404 Not Found"}
+            </p>
+            <p className="mt-0.5 text-xs text-[var(--blue-slate)]">
+              {expired
+                ? "Redirects stop immediately when a link is moved to Trash."
+                : "Responses for unknown links are never cached."}
+            </p>
+          </div>
+        </div>
+        <Link to="/login" className="snip-btn snip-btn-primary w-full">
+          Go to Snip
+        </Link>
+      </div>
+    </AuthLayout>
+  );
 }
-
-export function InviteAcceptPage() {
-  const [params] = useSearchParams();
-  const token = params.get("token") || "";
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const passwordValid = Object.values(getPasswordChecks(password)).every(Boolean);
-
-  function submit(event) {
-    event.preventDefault();
-    setError("");
-    setMessage("");
-    if (!token) {
-      setError("This invitation link is invalid or has expired. Ask your workspace Admin to send a new invite.");
-      return;
-    }
-    if (password !== confirm) {
-      setError("The passwords do not match.");
-      return;
-    }
-    setMessage("The invite acceptance endpoint is not connected yet. Your backend needs to validate this invite token and set the account password.");
-  }
-
-  return <main className="public-auth-page"><Logo className="public-auth-logo" /><section className="public-auth-card"><p className="public-eyebrow">WORKSPACE INVITATION</p><h1>Join your Snip workspace</h1><p className="public-copy">Set a password to accept your invitation and get started.</p>{!token && <Alert type="warning" className="public-alert">This invitation link is missing its token.</Alert>}<form className="public-invite-form" onSubmit={submit}><div><PasswordField id="invite-password" label="Create password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={72} /><PasswordRequirements password={password} /></div><Field id="invite-confirm" label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)} required maxLength={72} />{error && <Alert type="error">{error}</Alert>}{message && <Alert type="warning">{message}</Alert>}<Button type="submit" className="w-full" disabled={!token || !passwordValid || password !== confirm}>Accept invitation</Button></form><p className="public-auth-foot">Already have an account? <Link to="/login">Sign in</Link></p></section><p className="public-auth-caption">Simple links. More control.</p></main>;
-}
-
-export default PublicPreviewPage;

@@ -1,3 +1,6 @@
+# These routes create accounts and sign users in with email or password.
+# Company records are separate from the workspaces users join later.
+
 from fastapi import (APIRouter, BackgroundTasks, Cookie, Depends,
                      HTTPException, Response)
 from psycopg.errors import UniqueViolation
@@ -10,7 +13,7 @@ from app.services import mailer
 from app.services.codes import check_otp, new_otp, new_token, save_code, use_token
 
 router = APIRouter(prefix="/auth")
-PERSONAL = {"yahoo.com", "outlook.com"}
+PERSONAL = {"gmail.com", "yahoo.com", "outlook.com"}
 
 # mails are sent with `tasks` (after the reply goes out), so the reply is
 # equally fast whether the email exists or not, and nobody can tell
@@ -28,7 +31,7 @@ def mark_verified(db, user_id):
                "COALESCE(email_verified_at, now()) WHERE id = %s", (user_id,))
 
 
-# ---------- signup ----------
+# Anyone can create a company account; email verification happens afterward.
 @router.post("/signup", status_code=201)
 def signup(body: Signup, tasks: BackgroundTasks):
     email = body.email.lower()
@@ -39,15 +42,25 @@ def signup(body: Signup, tasks: BackgroundTasks):
     code = new_otp()
 
     try:
-        with pool.connection() as db:  # all three are saved, or none
-            tenant = db.execute(
-                "INSERT INTO tenants (name, domain) VALUES (%s, %s) RETURNING id",
-                (body.tenant_name, domain),
+        with pool.connection() as db:
+            existing = db.execute(
+                "SELECT id FROM companies WHERE domain = %s",
+                (domain,),
+            ).fetchone()
+            if existing:
+                raise HTTPException(
+                    409,
+                    "Ask your admin for an invite.",
+                )
+            # Keep company, admin, and verification code in one transaction.
+            company = db.execute(
+                "INSERT INTO companies (name, domain) VALUES (%s, %s) RETURNING id",
+                (body.company_name, domain),
             ).fetchone()
             user = db.execute(
-                "INSERT INTO users (tenant_id, full_name, email, password_hash, role) "
+                "INSERT INTO users (company_id, full_name, email, password_hash, role) "
                 "VALUES (%s, %s, %s, %s, 'admin') RETURNING id",
-                (tenant["id"], body.full_name, email, password_hash),
+                (company["id"], body.full_name, email, password_hash),
             ).fetchone()
             save_code(db, user["id"], "otp", code)
     except UniqueViolation:
@@ -57,7 +70,7 @@ def signup(body: Signup, tasks: BackgroundTasks):
     return {"message": "signed up, verify with the OTP"}
 
 
-# ---------- 1. password login ----------
+# Anyone can sign in with their email and password.
 @router.post("/login")
 def login(body: Login, response: Response):
     with pool.connection() as db:
@@ -69,7 +82,7 @@ def login(body: Login, response: Response):
     return start_session(response, user["id"])
 
 
-# ---------- 2. OTP login ----------
+# Anyone can request a sign-in code; the response hides whether an account exists.
 @router.post("/otp/request")
 def otp_request(body: Email, tasks: BackgroundTasks):
     code = new_otp()
@@ -82,20 +95,26 @@ def otp_request(body: Email, tasks: BackgroundTasks):
     return {"message": "if the email exists, a code was sent"}
 
 
+# Anyone with the emailed code can verify their email and sign in.
 @router.post("/otp/verify")
 def otp_verify(body: Otp, response: Response):
     with pool.connection() as db:
-        user_id = check_otp(db, body.email, body.code)
-        if user_id:
+        result, user_id = check_otp(db, body.email, body.code)
+        if result == "ok":
             mark_verified(db, user_id)
 
-    # raised outside the block, so the wrong try stays counted
-    if not user_id:
-        raise HTTPException(400, "wrong or expired code")
+    if result == "expired":
+        raise HTTPException(400, "OTP has expired")
+    if result == "invalidated":
+        raise HTTPException(400, "OTP invalidated after too many wrong attempts")
+    if result == "wrong":
+        raise HTTPException(400, "wrong OTP code")
+    if result == "invalid":
+        raise HTTPException(400, "invalid OTP code")
     return start_session(response, user_id)
 
 
-# ---------- 3. magic link login ----------
+# Anyone can request a sign-in link; the response hides whether an account exists.
 @router.post("/magic/request")
 def magic_request(body: Email, tasks: BackgroundTasks):
     token = new_token()
@@ -107,6 +126,7 @@ def magic_request(body: Email, tasks: BackgroundTasks):
     return {"message": "if the email exists, a link was sent"}
 
 
+# Anyone with a valid sign-in token can use it once.
 @router.get("/magic")
 def magic_login(token: str, response: Response):
     with pool.connection() as db:
@@ -118,7 +138,7 @@ def magic_login(token: str, response: Response):
     return start_session(response, user_id)
 
 
-# ---------- forgot password (also a magic link) ----------
+# Anyone can request a password reset; the response hides whether an account exists.
 @router.post("/password/forgot")
 def password_forgot(body: Email, tasks: BackgroundTasks):
     token = new_token()
@@ -130,6 +150,7 @@ def password_forgot(body: Email, tasks: BackgroundTasks):
     return {"message": "if the email exists, a link was sent"}
 
 
+# Anyone with a valid reset token can set a new password.
 @router.post("/password/reset")
 def password_reset(body: ResetPassword):
     password_hash = hash_password(body.new_password)
@@ -146,15 +167,22 @@ def password_reset(body: ResetPassword):
     return {"message": "password changed, log in again"}
 
 
-# ---------- who am I, logout ----------
+# Signed-in users can view their account details.
 @router.get("/me")
 def me(user=Depends(current_user)):
-    return {"name": user["full_name"], "email": user["email"], "role": user["role"]}
+    return {
+        "id": str(user["id"]),
+        "name": user["full_name"],
+        "email": user["email"],
+        "role": user["role"],
+    }
 
 
+# Signed-in users can end their current session.
 @router.post("/logout")
 def logout(response: Response, token: str = Cookie("")):
-    with pool.connection() as db:
-        db.execute("DELETE FROM sessions WHERE token_hash = %s", (sha(token),))
+    if token:
+        with pool.connection() as db:
+            db.execute("DELETE FROM sessions WHERE token_hash = %s", (sha(token),))
     response.delete_cookie("token")
     return {"message": "logged out"}

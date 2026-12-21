@@ -1,110 +1,101 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight, RefreshCw } from "lucide-react";
 import { requestOtp, verifyOtp } from "../api.js";
 import Alert from "../components/Alert.jsx";
 import AuthLayout from "../components/AuthLayout.jsx";
 import Button from "../components/Button.jsx";
+import Field from "../components/Field.jsx";
 import OtpInput from "../components/OtpInput.jsx";
 
 function VerifyPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const email = params.get("email") || "";
-  const isSignup = params.get("mode") === "signup";
+  const [email, setEmail] = useState(params.get("email") || "");
   const [code, setCode] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [resending, setResending] = useState(false);
-  const [seconds, setSeconds] = useState(60);
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
 
-  useEffect(() => {
-    if (seconds <= 0) return undefined;
-    const timer = window.setTimeout(() => setSeconds(seconds - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [seconds]);
-
-  async function submit(event, submittedCode = code) {
-    event?.preventDefault();
-    const digits = submittedCode.replace(/\D/g, "");
-    if (digits.length !== 6 || loading) return;
+  async function handleSubmit(event) {
+    event.preventDefault();
     setError("");
-    setMessage("");
-    setLoading(true);
+    setInfo("");
+    setBusy(true);
+
     try {
-      await verifyOtp({ email, code: digits });
-      navigate("/home", { replace: true });
-    } catch (requestError) {
-      setError(requestError.message);
+      await verifyOtp({ email, code });
+      navigate("/home");
+    } catch (err) {
+      setError(err.message);
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
-  async function resend() {
+  async function handleResend() {
+    if (!email) return;
     setError("");
-    setMessage("");
+    setInfo("");
     setResending(true);
+
     try {
-      await requestOtp(email);
-      setSeconds(60);
-      setCode("");
-      setMessage("If the email exists, a new sign-in code was sent.");
-    } catch (requestError) {
-      setError(requestError.message);
+      const res = await requestOtp(email);
+      setInfo(res?.message || "A new verification code was requested.");
+    } catch (err) {
+      setError(err.message);
     } finally {
       setResending(false);
     }
   }
 
   return (
-    <AuthLayout>
-      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-        Check your email
-      </h1>
-      <p className="mt-2 text-sm leading-6 text-slate-500">
-        Enter the 6-digit code we sent to{" "}
-        <span className="font-medium text-slate-700">{email || "your email"}</span>.
-      </p>
-      {!email && (
-        <Alert type="warning" className="mt-5">
-          No email address was provided. Go back and request a code first.
-        </Alert>
-      )}
-      <form className="mt-6 space-y-5" onSubmit={submit}>
-        <OtpInput
-          value={code}
-          onChange={setCode}
-          onComplete={(completeCode) => {
-            setCode(completeCode);
-            submit(undefined, completeCode);
-          }}
-          disabled={loading || !email}
-        />
-        {error && <Alert type="error">{error}</Alert>}
-        {message && <Alert type="success">{message}</Alert>}
-        <Button type="submit" className="w-full" loading={loading} disabled={!email}>
-          Verify and sign in
-        </Button>
-      </form>
-      <div className="mt-5 flex items-center justify-between text-sm">
-        <button
-          type="button"
-          onClick={resend}
-          disabled={!email || seconds > 0 || resending}
-          className="font-semibold text-indigo-700 hover:text-indigo-900 disabled:cursor-not-allowed disabled:text-slate-400"
-        >
-          {resending ? "Sending..." : seconds > 0 ? `Resend code in ${seconds}s` : "Resend code"}
-        </button>
-        <Link className="font-medium text-slate-600 hover:text-indigo-700" to="/login">
+    <AuthLayout
+      title="Check your email"
+      subtitle="Enter the 6-digit verification code we sent. Codes expire in 10 minutes."
+      footer={
+        <Link to="/login" className="font-medium text-[var(--jet-black)] hover:underline">
           Back to sign in
         </Link>
-      </div>
-      {isSignup && (
-        <p className="mt-4 text-xs leading-5 text-slate-500">
-          Verifying your email also signs you in to the workspace.
-        </p>
-      )}
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Alert type="error">{error}</Alert>
+        <Alert type="success">{info}</Alert>
+
+        <Field
+          id="verify-email"
+          label="Work email"
+          type="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-[var(--jet-black)]">
+            6-digit code
+          </label>
+          <OtpInput value={code} onChange={setCode} disabled={busy} />
+        </div>
+
+        <Button type="submit" fullWidth busy={busy} disabled={code.length !== 6}>
+          <span>Verify and continue</span>
+          <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+
+        <Button
+          type="button"
+          variant="secondary"
+          fullWidth
+          busy={resending}
+          onClick={handleResend}
+        >
+          <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span>Resend code</span>
+        </Button>
+      </form>
     </AuthLayout>
   );
 }

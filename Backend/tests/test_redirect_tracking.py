@@ -25,15 +25,17 @@ def make_request(client_ip, headers=None):
 
 
 class RedirectTrackingTests(unittest.TestCase):
-    def test_trusted_proxy_ip_is_used_for_limiter(self):
+    def setUp(self):
+        clicks.reset_buffer()
+
+    def test_forwarded_header_is_ignored_for_limiter(self):
         request = make_request(
             "10.0.0.2",
             [(b"x-forwarded-for", b"203.0.113.10, 10.0.0.1")],
         )
-        with patch.object(rate_limit, "TRUSTED_PROXY_IPS", ["10.0.0.0/8"]):
-            self.assertEqual(rate_limit.request_ip(request), "203.0.113.10")
+        self.assertEqual(rate_limit.request_ip(request), "10.0.0.2")
 
-    def test_click_stores_hash_of_resolved_client_ip(self):
+    def test_click_payload_uses_hash_of_resolved_client_ip(self):
         request = make_request(
             "10.0.0.2",
             [
@@ -41,48 +43,63 @@ class RedirectTrackingTests(unittest.TestCase):
                 (b"referer", b"https://example.com"),
             ],
         )
-        db = MagicMock()
-        with patch.object(clicks.pool, "connection") as connection:
-            connection.return_value.__enter__.return_value = db
-            clicks.record_click("link-id", request, "203.0.113.10")
+        payload = clicks.build_click_payload(
+            "link-id", "company-id", request, "203.0.113.10"
+        )
 
-        params = db.execute.call_args.args[1]
-        self.assertEqual(params[0], "link-id")
-        self.assertEqual(params[1], "https://example.com")
-        self.assertEqual(params[3], hashlib.sha256(b"203.0.113.10").hexdigest())
-        self.assertNotIn("203.0.113.10", params)
-        db.execute.assert_called_once()
+        self.assertEqual(payload["link_id"], "link-id")
+        self.assertEqual(payload["company_id"], "company-id")
+        self.assertEqual(payload["referrer"], "https://example.com")
+        self.assertEqual(payload["ip_hash"], hashlib.sha256(b"203.0.113.10").hexdigest())
+        self.assertNotIn("203.0.113.10", str(payload))
 
-    def test_test_run_does_not_store_click(self):
+    def test_test_run_does_not_build_click_payload(self):
         request = make_request(
             "203.0.113.10",
             [(b"x-snip-test-run", b"true")],
         )
-        with patch.object(clicks.pool, "connection") as connection:
-            clicks.record_click("link-id", request, "203.0.113.10")
-        connection.assert_not_called()
+        self.assertIsNone(
+            clicks.build_click_payload("link-id", "company-id", request, "203.0.113.10")
+        )
 
-    def test_bot_request_does_not_store_click(self):
+    def test_bot_request_does_not_build_click_payload(self):
         request = make_request(
             "203.0.113.10",
             [(b"user-agent", b"facebookexternalhit/1.1")],
         )
-        with patch.object(clicks.pool, "connection") as connection:
-            clicks.record_click("link-id", request, "203.0.113.10")
-        connection.assert_not_called()
+        self.assertIsNone(
+            clicks.build_click_payload("link-id", "company-id", request, "203.0.113.10")
+        )
 
-    def test_redis_decision_is_used_and_counters_are_audited(self):
+    def test_publish_buffers_click_when_rabbitmq_is_down(self):
+        payload = {"company_id": "company-id", "link_id": "link-id"}
+        with patch.object(clicks.queue, "publish", side_effect=OSError("down")):
+            clicks.publish_click(payload)
+            self.assertEqual(clicks.buffer_stats()["buffered"], 1)
+
+        with patch.object(clicks.queue, "publish", return_value={"event_id": "1"}) as publish:
+            clicks.flush_click_buffer()
+            publish.assert_called_once()
+            self.assertEqual(publish.call_args.args[2], "click.recorded")
+        self.assertEqual(clicks.buffer_stats()["buffered"], 0)
+
+    def test_buffer_stops_at_1000_and_counts_drops(self):
+        payload = {"company_id": "company-id", "link_id": "link-id"}
+        for _ in range(1001):
+            clicks.buffer_click(payload)
+
+        stats = clicks.buffer_stats()
+        self.assertEqual(stats["buffered"], 1000)
+        self.assertEqual(stats["dropped"], 1)
+
+    def test_redis_decision_is_used(self):
         redis = MagicMock()
         redis.eval.return_value = [0, 0, 60, rate_limit.IP_LIMIT]
-        with (
-            patch.object(rate_limit, "redis", redis),
-            patch.object(rate_limit, "store_counts") as store_counts,
-        ):
+        with patch.object(rate_limit, "redis", redis):
             result = rate_limit.check_rate_limit("203.0.113.10", "abc", now=120)
 
         self.assertFalse(result["allowed"])
         self.assertEqual(result["retry_after"], 60)
-        store_counts.assert_called_once()
         redis.eval.assert_called_once()
 
 

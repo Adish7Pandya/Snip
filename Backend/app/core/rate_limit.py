@@ -3,13 +3,10 @@ import ipaddress
 import logging
 import time
 
-from psycopg import Error as PsycopgError
-from psycopg_pool import PoolTimeout
 from redis import Redis
 from redis.exceptions import RedisError
 
-from app.core.config import REDIS_URL, TRUSTED_PROXY_IPS
-from app.core.database import pool
+from app.core.config import REDIS_URL
 
 IP_LIMIT = 300
 CODE_LIMIT = 5000
@@ -24,6 +21,7 @@ redis = Redis.from_url(
 )
 
 LUA_LIMIT = """
+-- Count this request for the IP and for the code; the first hit starts the 1-minute timer.
 local ip_hits = redis.call("INCR", KEYS[1])
 if ip_hits == 1 then
     redis.call("EXPIRE", KEYS[1], ARGV[3])
@@ -34,6 +32,7 @@ if code_hits == 1 then
     redis.call("EXPIRE", KEYS[2], ARGV[3])
 end
 
+-- Compare both counters with their limits.
 local ip_limit = tonumber(ARGV[1])
 local code_limit = tonumber(ARGV[2])
 local ip_remaining = math.max(0, ip_limit - ip_hits)
@@ -42,6 +41,7 @@ local ip_allowed = ip_hits <= ip_limit
 local code_allowed = code_hits <= code_limit
 local allowed = ip_allowed and code_allowed
 
+-- If blocked, tell the caller how many seconds until the window resets.
 local retry = 0
 if not ip_allowed then
     retry = tonumber(redis.call("TTL", KEYS[1])) or 1
@@ -64,26 +64,9 @@ return {
 
 
 def request_ip(request):
-    peer = request.client.host if request.client else "unknown"
-    try:
-        peer_address = ipaddress.ip_address(peer)
-        trusted = [ipaddress.ip_network(item, strict=False) for item in TRUSTED_PROXY_IPS]
-    except ValueError:
-        return peer
-
-    if not any(peer_address in network for network in trusted):
-        return peer
-
-    forwarded = request.headers.get("x-forwarded-for", "")
-    chain = [part.strip() for part in forwarded.split(",") if part.strip()]
-    for value in reversed(chain):
-        try:
-            address = ipaddress.ip_address(value)
-        except ValueError:
-            continue
-        if not any(address in network for network in trusted):
-            return str(address)
-    return peer
+    # No proxy sits in front of the app, so the connection address is the real client.
+    # X-Forwarded-For is ignored on purpose: anyone could fake it to dodge the limit.
+    return request.client.host if request.client else "unknown"
 
 
 def normalized_ip(ip_address):
@@ -91,6 +74,7 @@ def normalized_ip(ip_address):
         address = ipaddress.ip_address(ip_address)
     except ValueError:
         return ip_address
+    # IPv6 users get a whole /64 block, so one person cannot dodge the limit with many addresses.
     if address.version == 6:
         return str(ipaddress.ip_network(f"{address}/64", strict=False))
     return str(address)
@@ -100,11 +84,13 @@ def check_rate_limit(ip_address, code, now=None):
     now = int(time.time()) if now is None else int(now)
     window_start = now // WINDOW_SECONDS * WINDOW_SECONDS
     seconds_left = max(1, window_start + WINDOW_SECONDS - now)
+    # Keep only a hash of the IP in Redis keys, never the address itself.
     ip_hash = hashlib.sha256(normalized_ip(ip_address).encode()).hexdigest()
     ip_name = f"snip:ip:{ip_hash}:{window_start}"
     code_name = f"snip:code:{code}:{window_start}"
 
     try:
+        # One atomic Lua call checks and counts both limits, so parallel requests cannot slip through.
         result = redis.eval(
             LUA_LIMIT,
             2,
@@ -120,6 +106,7 @@ def check_rate_limit(ip_address, code, now=None):
             "retry_after": int(result[2]),
             "limit": int(result[3]),
         }
+    # If Redis is down, let people through: a broken limiter must not break redirects.
     except RedisError:
         logger.exception("Redis rate-limit check failed; allowing redirect")
         return {
@@ -129,20 +116,4 @@ def check_rate_limit(ip_address, code, now=None):
             "limit": IP_LIMIT,
         }
 
-    store_counts(ip_name, code_name, window_start)
     return decision
-
-
-def store_counts(ip_name, code_name, window_start):
-    try:
-        with pool.connection(timeout=0.1) as db:
-            for key in (ip_name, code_name):
-                db.execute(
-                    "INSERT INTO rate_limits (key, window_start, hits) "
-                    "VALUES (%s, to_timestamp(%s), 1) "
-                    "ON CONFLICT (key, window_start) "
-                    "DO UPDATE SET hits = rate_limits.hits + 1",
-                    (key, window_start),
-                )
-    except (PsycopgError, PoolTimeout):
-        logger.exception("Could not save rate-limit counters to PostgreSQL")

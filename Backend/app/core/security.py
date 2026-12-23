@@ -9,6 +9,7 @@ from fastapi import Cookie, HTTPException, Response
 from app.core.config import JWT_SECRET as SECRET  # signs the JWT
 from app.core.database import pool
 
+# How long one login lasts.
 MINUTES = 30
 
 
@@ -39,6 +40,7 @@ def start_session(response: Response, user_id):
         SECRET,
         algorithm="HS256",
     )
+    # Refuse disabled accounts, and remember the session so logout can cancel it.
     with pool.connection() as db:
         user = db.execute("SELECT disabled_at FROM users WHERE id = %s",
                           (user_id,)).fetchone()

@@ -127,6 +127,15 @@ function LoginPage() {
           <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
         </Button>
 
+
+        {/* Google sign-in is a full-page redirect handled by the backend. */}
+        <a
+          href="/auth/google/login"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-[var(--r-control)] border border-[var(--border-default)] px-4 py-2 text-sm font-medium text-[var(--jet-black)] hover:bg-[var(--surface-subtle)] transition-colors"
+        >
+          Continue with Google
+        </a>
+
         {mode === "password" && (
           <div className="pt-1 text-center">
             <Link

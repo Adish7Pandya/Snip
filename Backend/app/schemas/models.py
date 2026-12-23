@@ -3,6 +3,7 @@
 These shapes keep incoming data consistent before route logic uses it.
 """
 
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -16,10 +17,12 @@ class Email(BaseModel):
 class Signup(Email):
     full_name: str
     company_name: str
+    # 72 is bcrypt's limit: longer passwords would be silently cut.
     password: str = Field(min_length=12, max_length=72)
 
 
 class Login(Email):
+    # Cap the length so huge inputs cannot slow the hashing.
     password: str = Field(max_length=72)
 
 
@@ -34,6 +37,7 @@ class ResetPassword(BaseModel):
 
 class WorkspaceMemberInput(BaseModel):
     email: str
+    # Admin is not allowed here: admins only come from signup.
     role: Literal["coordinator", "member", "viewer"]
 
 
@@ -60,6 +64,7 @@ class LinkUpdate(BaseModel):
 
 class ShareCreate(BaseModel):
     email: str
+    # None means no end date; the route accepts only 7, 30 or None.
     days: int | None = 30
 
 
@@ -67,3 +72,11 @@ class InviteCreate(BaseModel):
     email: str
     full_name: str
     role: Literal["coordinator", "member", "viewer"]
+
+
+class ReportCreate(BaseModel):
+    workspace_id: UUID
+    date_from: date
+    date_to: date
+    # Only these two file types can be built.
+    file_format: Literal["pdf", "csv"]

@@ -128,6 +128,7 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
         logger.warning("Google ID token validation failed: %s", error)
         raise HTTPException(400, "invalid ID token; check backend logs") from error
 
+    # Extra checks: right issuer, same nonce, and Google must have verified the email.
     if claims["iss"] not in GOOGLE_ISSUERS:
         raise HTTPException(400, "invalid issuer")
     if claims.get("nonce") != box["nonce"]:   # stops a replayed token
@@ -138,6 +139,7 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
     sub = claims["sub"]                    # Google's permanent id for this person
     email = claims["email"].lower()
 
+    # Match by Google id first; otherwise link to the Snip account with this email.
     with pool.connection() as db:
         # returning user: found by Google id
         user = db.execute("SELECT * FROM users WHERE google_sub = %s",

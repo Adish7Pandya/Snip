@@ -165,7 +165,6 @@ sequenceDiagram
     alt over limit
         A-->>V: 429 Too Many Requests
     else allowed
-        A->>DB: save counter update in rate_limits
         A->>DB: find link by code
         alt not found
             A-->>V: 404
@@ -181,14 +180,13 @@ sequenceDiagram
 What happens, in order:
 
 1. **Rate limit.** A Redis Lua script checks two counters: 300 requests per minute per client IP (IPv6 is grouped by `/64`), and 5,000 per minute per short code. Lua runs atomically inside Redis, so two simultaneous requests can't both slip past the limit.
-2. **Counter persistence.** The counter update is also saved in the `rate_limits` table in Postgres. Postgres is **not** queried to decide allow or deny. Redis does that.
-3. **Find the link** by its unique code.
-4. **Answer:** 404 for an unknown code, 410 for a link in Trash, 302 for a live link.
-5. **Record the click.** One row is written with the time, link, referrer, device and a **hashed IP**, so raw addresses are never stored. Bot requests and requests with the header `X-Snip-Test-Run: true` are skipped.
+2. **Find the link** by its unique code.
+3. **Answer:** 404 for an unknown code, 410 for a link in Trash, 302 for a live link.
+4. **Record the click.** One row is written with the time, link, referrer, device and a **hashed IP**, so raw addresses are never stored. Bot requests and requests with the header `X-Snip-Test-Run: true` are skipped.
 
 I use 302, not 301. Browsers cache a 301 forever, which would lose clicks and make it impossible to change a destination.
 
-If a proxy sits in front of the API, client IP headers such as `X-Forwarded-For` are trusted only from addresses listed in `TRUSTED_PROXY_IPS`. Otherwise anyone could fake their IP and dodge the limiter.
+The limiter uses the connection address and ignores `X-Forwarded-For`, because there is no proxy in front of the API and anyone could fake that header to dodge the limiter.
 
 ## The scaling lab (AC13)
 
@@ -201,12 +199,14 @@ Module 2 was deliberately built on Postgres alone, so I could watch where it sto
 
 I ran the same load script at four levels (10, 100, 500 and 1,000 concurrent users) and recorded p50 and p95 latency, requests per second, connections in use, lock waits, and dead tuples.
 
-| Load | p50 | p95 | Req/s | Observation |
-| --- | --- | --- | --- | --- |
-| 10 users | _fill in_ | _fill in_ | _fill in_ | _fill in_ |
-| 100 users, one IP | _fill in_ | _fill in_ | _fill in_ | _fill in_ |
-| 500 users | _fill in_ | _fill in_ | _fill in_ | _fill in_ |
-| 1,000 users | _fill in_ | _fill in_ | _fill in_ | _fill in_ |
+| Load | p50 | p95 | Req/s | DB connections (peak) | Lock waits (peak) | Dead tuples (rate_limits) | Status mix | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 users, many links | 34.1 ms | 212.7 ms | 157.7 | 15 | 0 | 47 | 302: 9532 | held |
+| 100 users, one IP, one link | 534.8 ms | 2147.8 ms | 131.3 | 19 | 5 | 302 | 302: 600, 429: 7389 | BROKE: p95 over 1000 ms |
+| 500 users, many IPs | 4298.3 ms | 14534.4 ms | 87.3 | 19 | 0 | 46 | 302: 5611, error: 2 | BROKE: p95 over 1000 ms |
+| 1,000 users, 5 minutes | 10624.2 ms | 44052.7 ms | 64.5 | 20 | 0 | 95 | 302: 20231, error: 3 | BROKE: p95 over 1000 ms |
+
+These numbers were measured on 23 Dec 2026, before the Postgres counter write was removed from the redirect path. That write is part of why the database became the bottleneck. The limiter now decides in Redis only.
 
 Moving the limiter decision to Redis was the first fix this lab pointed to.
 
@@ -245,7 +245,7 @@ Signup, sign-in, verification, password reset and logout live in `routers/auth.p
 
 | File | Purpose |
 | --- | --- |
-| `Backend/schema.sql` | Tables for companies, users, workspaces, links, sharing and authentication |
+| `Backend/schema.sql` | Every table and index, in one file |
 | `Backend/app/main.py` | Creates the FastAPI app and registers routes |
 | `Backend/app/routers/auth.py` | Signup, sign-in, verification, password reset, logout |
 | `Backend/app/routers/workspaces.py` | Workspace creation, listing, members, archiving |
@@ -291,10 +291,9 @@ Signup, sign-in, verification, password reset and logout live in `routers/auth.p
    MINIO_BUCKET=snip-qrs
    MINIO_SECURE=false
    REDIS_URL=redis://localhost:6379/0
-   TRUSTED_PROXY_IPS=
    ```
 
-   Start MinIO, create a private `snip-qrs` bucket and an access key limited to it, and start Redis. Set `TRUSTED_PROXY_IPS` only to proxy IPs you control. Never commit `.env`.
+   Start MinIO, create a private `snip-qrs` bucket and an access key limited to it, and start Redis. Never commit `.env`.
 
 4. Copy `Frontend/.env.example` to `Frontend/.env`. Keep `VITE_SHORT_LINK_BASE_URL` equal to `SHORT_BASE_URL`.
 
@@ -312,11 +311,9 @@ Signup, sign-in, verification, password reset and logout live in `routers/auth.p
    npm run dev
    ```
 
-## Migrations
+## Database changes
 
-- `001_rename_workspace_tenant.sql` is for an older layout. Don't run it on a database created from `schema.sql`.
-- `002_simplify_links.sql` removes old click and trash data. Back up first.
-- For an existing database that already matches the current schema, apply `004` to `008` in order (invites, Redis counters, company normalization, Trash, click records). Migration `007` checks that each link's company matches its workspace before removing the redundant `links.company_id`.
+`Backend/schema.sql` is the whole schema, so a new database needs only that one file. The older step-by-step migration files were merged into it and removed.
 
 ## What I learned
 
@@ -326,6 +323,19 @@ Signup, sign-in, verification, password reset and logout live in `routers/auth.p
 - How a **fixed-window rate limiter** works, why Lua in Redis makes it atomic, and why a Postgres counter becomes a hot row under load.
 - How to store files outside the database with **MinIO** and serve them only through the authenticated API.
 - How to read a load test: hot rows, dead tuples, pool exhaustion and burst behaviour.
+
+## Module 4: email retries, priority and delayed Trash erase (AC20 to AC22)
+
+Each worker is its own process, so one can be stopped without the others:
+`python -m app.workers.email_worker` and `python -m app.workers.erase_worker`.
+
+**AC20: email retries and the dead-letter queue.** The API never talks to SMTP. It publishes a job to `email.send`. The email worker renders the template, claims the event in `processed_events` and sends over SMTP (10 s timeout) in one database transaction, so a failed send rolls the claim back. A temporary error (4xx, timeout, connection refused) sends the job to a TTL queue (`email.retry.10s`, `.1m`, `.10m`), which dead-letters back to `email.send`. That gives 4 attempts: now, +10 s, +1 min, +10 min. A 5xx error, or a failure on attempt 4, goes to `email.dlq` and the log shows Failed. The `emails` table holds each email once, and every attempt is one `email_attempts` row. Emails that carry a code or token (sign-in, reset, invite) have no saved data, so they can't be retried; request a new one or resend the invite. Admins see the log on the Email log page and can Retry one email or Retry all failed; a retry republishes with the same `event_id`, so nobody gets the same email twice. Set `EMAIL_RETRY_DELAYS_MS=1000,1000,1000` for fast tests.
+
+**AC21: priority.** `email.send` has `x-max-priority 10`. OTP, magic-link and password-reset emails are published at priority 9, digests and reports at 1. The worker uses prefetch 1, so the broker always hands it the highest-priority waiting message, and retries keep their priority. `python -m scripts.priority_test --email <user>` queues 500 digests, requests one OTP and prints where the OTP landed. Use `SMTP_DRY_RUN=true` and `EMAIL_SEND_DELAY_SECONDS=0.2` for that test. Security emails cannot be turned off in notification preferences (422).
+
+**AC22: delayed Trash erase.** `DELETE /links/{id}` sets `deleted_at` and publishes `{link_id, deleted_at}` to the `snip.delay` exchange. It lands in `trash.delay`, a queue nobody reads, with a message TTL of `TRASH_ERASE_DELAY_SECONDS` (30 days by default). When the TTL ends, RabbitMQ dead-letters the message into `trash.erase`. The erase worker erases the link only if it is still in Trash and its `deleted_at` equals the one in the message. That check matters when a link is deleted, restored and deleted again: the first message must not erase it early. Restore only clears `deleted_at`; the message is never cancelled. `python -m scripts.trash_test` checks the A, B and C cases with a 5 second TTL.
+
+If you change a delay setting, run `python -m scripts.reset_queues` first: RabbitMQ will not redeclare a queue with a different TTL.
 
 ## Roadmap: Module 4 (not built yet)
 
@@ -342,3 +352,13 @@ None of this is implemented in the current code.
 ## Not included
 
 Custom aliases and tags are not part of this build. Billing, SSO and custom domains were never in scope.
+
+## AC13 database measurements (idle baseline)
+
+These are the three queries from the PRD scaling lab, run on 23 Dec 2026 at 12:45 IST against my local PostgreSQL 17.12. **No load test was running**, so this is an idle baseline. It is not the "point where it broke".
+
+| # | Query | What it shows | Result at idle |
+| --- | --- | --- | --- |
+| 1 | `SELECT wait_event_type, wait_event, count(*) FROM pg_stat_activity GROUP BY 1,2;` | What database sessions are waiting on. `Lock` rows would mean a hot counter row. | 4 sessions in `Client / ClientRead` (idle, waiting for a query), 5 Postgres background processes (`WalWriterMain`, `LogicalLauncherMain`, `CheckpointerMain`, `BgwriterHibernate`, `AutovacuumMain`), 1 running (this query). **No `Lock` waits.** |
+| 2 | `SELECT relname, n_live_tup, n_dead_tup, last_autovacuum FROM pg_stat_user_tables WHERE relname IN ('rate_limits','clicks');` | Row counts, dead row versions and the last autovacuum. | `rate_limits`: 0 live, 0 dead, never autovacuumed. `clicks`: 0 live, 0 dead, never autovacuumed. |
+| 3 | `SELECT pg_size_pretty(pg_total_relation_size('rate_limits'));` | Table size including indexes. | 24 kB (empty table) |

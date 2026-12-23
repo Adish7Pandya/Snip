@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg.errors import UniqueViolation
 
-from app.core.access import workspace_role
+from app.core.access import require_company_role, require_workspace_role
 from app.core.database import pool
 from app.core.security import current_user
 from app.schemas.models import WorkspaceCreate, WorkspaceMemberInput, WorkspaceMemberRole
@@ -11,21 +11,15 @@ from app.schemas.models import WorkspaceCreate, WorkspaceMemberInput, WorkspaceM
 router = APIRouter(prefix="/workspaces")
 
 
-def _require_coordinator(db, user, workspace_id):
-    role = workspace_role(db, user, workspace_id)
-    if role is None:
-        raise HTTPException(404, "workspace not found")
-    if role != "coordinator":
-        raise HTTPException(403, "workspace coordinator role required")
-
-
 def _check_role_level(company_role, workspace_member_role):
+    # A workspace role can never be higher than the person's company role.
     levels = {"viewer": 1, "member": 2, "coordinator": 3, "admin": 4}
     if levels.get(workspace_member_role, 0) > levels.get(company_role, 0):
         raise HTTPException(422, "workspace role cannot exceed company role")
 
 
 def _eligible_user(db, user, email):
+    # Only active, verified Members or Viewers of this company can be added.
     return db.execute(
         "SELECT id, role FROM users WHERE lower(email) = %s "
         "AND company_id = %s AND email_verified_at IS NOT NULL "
@@ -35,11 +29,11 @@ def _eligible_user(db, user, email):
 
 
 @router.post("")
+@require_company_role("coordinator", "admin")
 def create_workspace(body: WorkspaceCreate, user=Depends(current_user)):
-    if user["role"] not in {"coordinator", "admin"}:
-        raise HTTPException(403, "company coordinator or admin role required")
     try:
         with pool.connection() as db:
+            # Create the workspace and make its creator the coordinator, in one transaction.
             workspace = db.execute(
                 "INSERT INTO workspaces "
                 "(company_id, name, description, created_by) "
@@ -52,7 +46,9 @@ def create_workspace(body: WorkspaceCreate, user=Depends(current_user)):
                 "VALUES (%s, %s, 'coordinator', %s)",
                 (workspace["id"], user["id"], user["id"]),
             )
+            # Add the people chosen in the form; any invalid one cancels the whole workspace.
             _add_initial_members(db, user, workspace["id"], body.members)
+    # The same person was listed twice.
     except UniqueViolation:
         raise HTTPException(409, "a member is already in this workspace")
     return workspace
@@ -74,6 +70,7 @@ def _add_initial_members(db, user, workspace_id, members):
 @router.get("")
 def list_workspaces(user=Depends(current_user)):
     with pool.connection() as db:
+        # Only workspaces this user belongs to, and not archived ones.
         return db.execute(
             "SELECT w.id, w.name, w.description, w.created_at, wm.role "
             "FROM workspaces w JOIN workspace_members wm "
@@ -85,10 +82,9 @@ def list_workspaces(user=Depends(current_user)):
 
 
 @router.get("/{workspace_id}/members")
+@require_workspace_role()
 def list_workspace_members(workspace_id: UUID, user=Depends(current_user)):
     with pool.connection() as db:
-        if not workspace_role(db, user, workspace_id):
-            raise HTTPException(404, "workspace not found")
         return db.execute(
             "SELECT u.id, u.full_name, u.email, wm.role "
             "FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id "
@@ -100,11 +96,12 @@ def list_workspace_members(workspace_id: UUID, user=Depends(current_user)):
 
 
 @router.post("/{workspace_id}/members")
+@require_workspace_role("coordinator")
 def add_workspace_member(workspace_id: UUID, body: WorkspaceMemberInput,
                          user=Depends(current_user)):
     try:
         with pool.connection() as db:
-            _require_coordinator(db, user, workspace_id)
+            # Check the person really exists in this company before adding them.
             target = _eligible_user(db, user, body.email)
             if not target:
                 raise HTTPException(422, "member must be active and verified in this company")
@@ -120,11 +117,12 @@ def add_workspace_member(workspace_id: UUID, body: WorkspaceMemberInput,
 
 
 @router.patch("/{workspace_id}/members/{user_id}")
+@require_workspace_role("coordinator")
 def update_workspace_member(workspace_id: UUID, user_id: UUID,
                             body: WorkspaceMemberRole,
                             user=Depends(current_user)):
     with pool.connection() as db:
-        _require_coordinator(db, user, workspace_id)
+        # Load the member's current roles; a coordinator's role is protected.
         target = db.execute(
             "SELECT wm.role, u.role AS company_role FROM workspace_members wm "
             "JOIN workspaces w ON w.id = wm.workspace_id "
@@ -135,6 +133,7 @@ def update_workspace_member(workspace_id: UUID, user_id: UUID,
         ).fetchone()
         if not target:
             raise HTTPException(404, "workspace member not found")
+        # Coordinators cannot be changed or removed, so a workspace is never left without one.
         if target["role"] == "coordinator":
             raise HTTPException(403, "a workspace coordinator cannot be changed")
         _check_role_level(target["company_role"], body.role)
@@ -149,10 +148,10 @@ def update_workspace_member(workspace_id: UUID, user_id: UUID,
 
 
 @router.delete("/{workspace_id}/members/{user_id}")
+@require_workspace_role("coordinator")
 def remove_workspace_member(workspace_id: UUID, user_id: UUID,
                             user=Depends(current_user)):
     with pool.connection() as db:
-        _require_coordinator(db, user, workspace_id)
         target = db.execute(
             "SELECT wm.role FROM workspace_members wm "
             "JOIN workspaces w ON w.id = wm.workspace_id "
@@ -162,8 +161,10 @@ def remove_workspace_member(workspace_id: UUID, user_id: UUID,
         ).fetchone()
         if not target:
             raise HTTPException(404, "workspace member not found")
+        # Same rule when removing someone.
         if target["role"] == "coordinator":
             raise HTTPException(403, "a workspace coordinator cannot be removed")
+        # Remove only a member of this company's workspace.
         db.execute(
             "DELETE FROM workspace_members WHERE workspace_id = %s AND user_id = %s "
             "AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = %s "
@@ -174,9 +175,10 @@ def remove_workspace_member(workspace_id: UUID, user_id: UUID,
 
 
 @router.post("/{workspace_id}/archive")
+@require_workspace_role("coordinator")
 def archive_workspace(workspace_id: UUID, user=Depends(current_user)):
     with pool.connection() as db:
-        _require_coordinator(db, user, workspace_id)
+        # Archiving hides the workspace instead of deleting its links.
         db.execute(
             "UPDATE workspaces SET archived_at = now() "
             "WHERE id = %s AND company_id = %s AND archived_at IS NULL",

@@ -41,9 +41,10 @@ async function request(path, options = {}) {
   return data;
 }
 
-function post(path, body) {
+function post(path, body, headers = {}) {
   return request(path, {
     method: "POST",
+    headers,
     body: JSON.stringify(body),
   });
 }
@@ -64,6 +65,10 @@ export const getInvites = () => request("/admin/users");
 export const inviteUser = (details) => post("/admin/users", details);
 export const resendInvite = (userId) =>
   post(`/admin/users/${encodeURIComponent(userId)}/resend`, {});
+export const getEmailLog = () => request("/admin/emails");
+export const retryEmail = (emailId) =>
+  post(`/admin/emails/${encodeURIComponent(emailId)}/retry`, {});
+export const retryFailedEmails = () => post("/admin/emails/retry-failed", {});
 export const acceptInvite = (token) =>
   request(`/invites/${encodeURIComponent(token)}`);
 export const getWorkspaces = () => request("/workspaces");
@@ -112,6 +117,23 @@ export const restoreLink = (linkId) =>
   post(`/links/${encodeURIComponent(linkId)}/restore`, {});
 export const getShares = (linkId) =>
   request(`/links/${encodeURIComponent(linkId)}/shares`);
+export const createReport = (details, idempotencyKey) =>
+  post(
+    "/reports",
+    details,
+    idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {},
+  );
+export const getReports = () => request("/reports");
+export const reportDownloadUrl = (reportId) =>
+  `/reports/${encodeURIComponent(reportId)}/download`;
+export const getNotifications = () => request("/notifications");
+export const markAllNotificationsRead = () =>
+  post("/notifications/read-all", {});
+export const updateNotificationPref = (details) =>
+  request("/notifications/prefs", {
+    method: "PUT",
+    body: JSON.stringify(details),
+  });
 export const createShare = (linkId, details) =>
   post(`/links/${encodeURIComponent(linkId)}/shares`, details);
 export const deleteShare = (linkId, userId) =>

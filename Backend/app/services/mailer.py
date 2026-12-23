@@ -6,21 +6,32 @@ from app.services.codes import MINUTES
 
 
 def send_mail(to, subject, body):
-    # the only function that talks to the SMTP server
+    # Best-effort send used by FastAPI background tasks.
+    try:
+        send_mail_strict(to, subject, body)
+    except Exception as error:  # includes every smtplib/network error
+        print(f"could not send mail to {to}: {error}", flush=True)
+
+
+def send_mail_strict(to, subject, body):
+    # The worker uses this so delivery failures can be retried.
+    # Debug switch: skip the real SMTP call so a 500-email test is harmless.
+    if config.SMTP_DRY_RUN:
+        return
+
+    # Build a plain-text message.
     msg = EmailMessage()
     msg["From"] = config.MAIL_FROM
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(body)  # plain text; an HTML version can be added later
 
-    try:
-        with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=10) as smtp:
-            if config.SMTP_USER:  # a real provider needs TLS and a login
-                smtp.starttls()
-                smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
-            smtp.send_message(msg)
-    except OSError as error:  # includes every smtplib error
-        print(f"could not send mail to {to}: {error}", flush=True)
+    # 10 s timeout so a stuck mail server cannot freeze the worker.
+    with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=10) as smtp:
+        if config.SMTP_USER:  # a real provider needs TLS and a login
+            smtp.starttls()
+            smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
+        smtp.send_message(msg)
 
 
 # ---------- the three emails ----------

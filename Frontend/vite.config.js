@@ -11,6 +11,8 @@ export default defineConfig({
       "/workspaces": "http://localhost:8000",
       "/links": "http://localhost:8000",
       "/shared-with-me": "http://localhost:8000",
+      "/reports": "http://localhost:8000",
+      "/notifications": "http://localhost:8000",
     },
   },
 });

@@ -3,12 +3,15 @@ import { Link, useNavigate } from "react-router-dom";
 import {
   Archive,
   ArrowLeft,
+  Bell,
   Check,
   Copy,
   ExternalLink,
+  FileBarChart2,
   FolderOpen,
   Link2,
   LogOut,
+  Mail,
   Palette,
   Pencil,
   Plus,
@@ -25,14 +28,18 @@ import {
   addWorkspaceMember,
   archiveWorkspace,
   createLink,
+  createReport,
   createShare,
   createWorkspace,
   deleteLink,
   deleteShare,
   getCurrentUser,
+  getEmailLog,
   getInvites,
   getLinks,
+  getNotifications,
   getQrImage,
+  getReports,
   getSharedWithMe,
   getShares,
   getTrash,
@@ -40,9 +47,14 @@ import {
   getWorkspaces,
   inviteUser,
   logout,
+  markAllNotificationsRead,
+  updateNotificationPref,
+  reportDownloadUrl,
   removeWorkspaceMember,
   resendInvite,
   restoreLink,
+  retryEmail,
+  retryFailedEmails,
   updateLink,
   updateWorkspaceMember,
 } from "../api.js";
@@ -86,6 +98,12 @@ function CopyCodeButton({ code }) {
   );
 }
 
+// The API sends a type and a body; the heading is chosen here from the type.
+const NOTIFICATION_TITLES = {
+  "report.ready": "Your report is ready",
+  "link.shared": "A link was shared with you",
+};
+
 function HomePage() {
   const navigate = useNavigate();
   const [user, setUser] = useState(null);
@@ -102,6 +120,22 @@ function HomePage() {
   const [members, setMembers] = useState([]);
   const [sharedLinks, setSharedLinks] = useState([]);
   const [invites, setInvites] = useState([]);
+  const [emails, setEmails] = useState([]);
+  const [reports, setReports] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [prefs, setPrefs] = useState({
+    "link.shared": { in_app: true, email: true },
+    "report.ready": { in_app: true, email: true },
+  });
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportForm, setReportForm] = useState(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    return { date_from: monthAgo, date_to: today, file_format: "pdf" };
+  });
   const [loadingView, setLoadingView] = useState(false);
 
   // Selected link detail
@@ -269,6 +303,116 @@ function HomePage() {
     }
   }, [isAdmin]);
 
+  // Load the admin email log (every send attempt and its result).
+  const loadEmails = useCallback(async () => {
+    if (!isAdmin) return;
+    setLoadingView(true);
+    try {
+      const data = await getEmailLog();
+      setEmails(data || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingView(false);
+    }
+  }, [isAdmin]);
+
+  const loadReports = useCallback(async () => {
+    setLoadingView(true);
+    try {
+      const data = await getReports();
+      setReports(data || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingView(false);
+    }
+  }, []);
+
+  const loadNotifications = useCallback(async () => {
+    setLoadingView(true);
+    try {
+      const data = await getNotifications();
+      setNotifications(data?.items || []);
+      setUnreadCount(data?.unread_count || 0);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingView(false);
+    }
+  }, []);
+
+  // Save one preference change right away and show the new value.
+  const handlePrefChange = useCallback(
+    async (eventType, field, value) => {
+      const next = { ...prefs[eventType], [field]: value };
+      try {
+        await updateNotificationPref({ event_type: eventType, ...next });
+        setPrefs((current) => ({ ...current, [eventType]: next }));
+      } catch (err) {
+        setError(err.message);
+      }
+    },
+    [prefs],
+  );
+
+  const handleMarkNotificationsRead = useCallback(async () => {
+    try {
+      await markAllNotificationsRead();
+      setNotifications((items) =>
+        items.map((item) => ({ ...item, read_at: item.read_at || new Date().toISOString() })),
+      );
+      setUnreadCount(0);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, []);
+
+  // Workspace shown in the Reports dropdown: the chosen one, else the active one,
+  // else the first in the list (what the browser would display anyway).
+  const reportWorkspaceId = [reportForm.workspace_id, activeWsId].find((id) =>
+    workspaces.some((w) => w.id === id),
+  ) || workspaces[0]?.id || "";
+
+  const handleCreateReport = useCallback(
+    async (override = null) => {
+      const source = override || reportForm;
+      const workspaceId = source.workspace_id || reportWorkspaceId;
+      if (!workspaceId) {
+        setError("Choose a workspace first.");
+        return;
+      }
+      setError("");
+      setNotice("");
+      setReportBusy(true);
+      try {
+        const key =
+          typeof crypto !== "undefined" && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random()}`;
+        const created = await createReport(
+          {
+            workspace_id: workspaceId,
+            date_from: source.date_from,
+            date_to: source.date_to,
+            file_format: source.file_format,
+          },
+          key,
+        );
+        setNotice("Report queued. It will appear below when it is ready.");
+        setReports((current) => [
+          created,
+          ...current.filter((r) => r.id !== created.id),
+        ]);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setReportBusy(false);
+      }
+    },
+    [reportWorkspaceId, reportForm],
+  );
+
   useEffect(() => {
     if (!user) return;
     setSelectedLink(null);
@@ -278,7 +422,38 @@ function HomePage() {
     if (tab === "people") loadMembers();
     if (tab === "shared") loadShared();
     if (tab === "admin") loadInvites();
-  }, [tab, activeWsId, user, loadLinks, loadTrash, loadMembers, loadShared, loadInvites]);
+    if (tab === "emails") loadEmails();
+    if (tab === "reports") loadReports();
+    if (tab === "notifications") loadNotifications();
+  }, [
+    tab,
+    activeWsId,
+    user,
+    loadLinks,
+    loadTrash,
+    loadMembers,
+    loadShared,
+    loadInvites,
+    loadEmails,
+    loadReports,
+    loadNotifications,
+  ]);
+
+  // Keep the bell badge and running reports fresh without a page reload.
+  useEffect(() => {
+    if (!user) return undefined;
+    const timer = setInterval(async () => {
+      try {
+        const data = await getNotifications();
+        setUnreadCount(data?.unread_count || 0);
+        if (tab === "notifications") setNotifications(data?.items || []);
+        if (tab === "reports") setReports((await getReports()) || []);
+      } catch {
+        // Ignore a failed poll; the next one will try again.
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [user, tab]);
 
   // Load QR image when selecting a link
   useEffect(() => {
@@ -539,6 +714,28 @@ function HomePage() {
     }
   }
 
+  // Retry one failed email, then refresh the log.
+  async function handleRetryEmail(emailId) {
+    try {
+      await retryEmail(emailId);
+      showNotice("Email queued again.");
+      await loadEmails();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  // Retry every failed email, then refresh the log.
+  async function handleRetryAllFailed() {
+    try {
+      const result = await retryFailedEmails();
+      showNotice(result.message);
+      await loadEmails();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function handleResendInvite(userId) {
     try {
       await resendInvite(userId);
@@ -570,7 +767,15 @@ function HomePage() {
     { id: "people", label: "People", icon: Users, show: workspaces.length > 0 && wsRole !== "viewer" },
     { id: "trash", label: "Trash", icon: Trash2, show: workspaces.length > 0 && wsRole !== "viewer" },
     { id: "shared", label: "Shared with me", icon: Share2, show: true },
+    { id: "reports", label: "Reports", icon: FileBarChart2, show: true },
+    {
+      id: "notifications",
+      label: unreadCount ? `Notifications (${unreadCount})` : "Notifications",
+      icon: Bell,
+      show: true,
+    },
     { id: "admin", label: "Admin invites", icon: Shield, show: isAdmin },
+    { id: "emails", label: "Email log", icon: Mail, show: isAdmin },
   ].filter((item) => item.show);
 
   return (
@@ -1239,6 +1444,253 @@ function HomePage() {
             </div>
           )}
 
+          {/* REPORTS TAB */}
+          {tab === "reports" && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-2xl font-semibold text-[var(--jet-black)]">
+                  Reports
+                </h1>
+                <p className="mt-1 text-sm text-[var(--blue-slate)]">
+                  Build a PDF or CSV of your clicks in the background.
+                </p>
+              </div>
+
+              <Card>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="report-workspace"
+                      className="block text-xs font-medium text-[var(--jet-black)]"
+                    >
+                      Workspace
+                    </label>
+                    <select
+                      id="report-workspace"
+                      className="snip-input"
+                      value={reportWorkspaceId}
+                      onChange={(e) =>
+                        setReportForm({ ...reportForm, workspace_id: e.target.value })
+                      }
+                    >
+                      {workspaces.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="report-format"
+                      className="block text-xs font-medium text-[var(--jet-black)]"
+                    >
+                      Format
+                    </label>
+                    <select
+                      id="report-format"
+                      className="snip-input"
+                      value={reportForm.file_format}
+                      onChange={(e) =>
+                        setReportForm({ ...reportForm, file_format: e.target.value })
+                      }
+                    >
+                      <option value="pdf">PDF</option>
+                      <option value="csv">CSV</option>
+                    </select>
+                  </div>
+                  <Field
+                    id="report-from"
+                    label="From"
+                    type="date"
+                    value={reportForm.date_from}
+                    onChange={(e) =>
+                      setReportForm({ ...reportForm, date_from: e.target.value })
+                    }
+                  />
+                  <Field
+                    id="report-to"
+                    label="To"
+                    type="date"
+                    value={reportForm.date_to}
+                    onChange={(e) =>
+                      setReportForm({ ...reportForm, date_to: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="mt-5 flex items-center gap-3">
+                  <Button
+                    onClick={() => handleCreateReport()}
+                    busy={reportBusy}
+                    disabled={workspaces.length === 0}
+                  >
+                    <FileBarChart2 size={15} strokeWidth={1.75} aria-hidden="true" />
+                    <span>Queue report</span>
+                  </Button>
+                  <span className="text-xs text-[var(--blue-slate)]">
+                    You can leave once it says Queued.
+                  </span>
+                </div>
+              </Card>
+
+              {loadingView ? (
+                <Skeleton className="h-24" />
+              ) : reports.length === 0 ? (
+                <Card>
+                  <p className="text-sm text-[var(--blue-slate)]">
+                    No reports yet. Request one above.
+                  </p>
+                </Card>
+              ) : (
+                <Card className="p-0 overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[var(--border-default)] bg-[var(--surface-subtle)] text-xs font-medium text-[var(--blue-slate)]">
+                          <th className="px-4 py-3">Requested</th>
+                          <th className="px-4 py-3">Range</th>
+                          <th className="px-4 py-3">Format</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3 text-right">Download</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
+                        {reports.map((report) => (
+                          <tr key={report.id}>
+                            <td className="px-4 py-3 text-[var(--blue-slate)]">
+                              {String(report.created_at || "").slice(0, 10)}
+                            </td>
+                            <td className="px-4 py-3 text-[var(--blue-slate)]">
+                              {report.date_from} → {report.date_to}
+                            </td>
+                            <td className="px-4 py-3 uppercase text-[var(--blue-slate)]">
+                              {report.file_format}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="snip-badge snip-badge-light capitalize">
+                                {report.status}
+                              </span>
+                              {report.status === "running" && (
+                                <div className="mt-2 h-1.5 w-24 rounded-full bg-[var(--light-blue)]">
+                                  <div
+                                    className="h-1.5 rounded-full bg-[var(--jet-black)]"
+                                    style={{ width: `${report.progress || 0}%` }}
+                                  />
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              {report.status === "ready" ? (
+                                <a
+                                  className="snip-btn snip-btn-secondary snip-btn-sm"
+                                  href={reportDownloadUrl(report.id)}
+                                >
+                                  Download
+                                </a>
+                              ) : report.status === "failed" ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() =>
+                                    handleCreateReport({
+                                      workspace_id: report.workspace_id,
+                                      date_from: report.date_from,
+                                      date_to: report.date_to,
+                                      file_format: report.file_format,
+                                    })
+                                  }
+                                >
+                                  Try again
+                                </Button>
+                              ) : (
+                                <span className="text-xs text-[var(--blue-slate)]">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              )}
+            </div>
+          )}
+
+          {/* NOTIFICATIONS TAB */}
+          {tab === "notifications" && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-semibold text-[var(--jet-black)]">
+                    Notifications
+                  </h1>
+                  <p className="mt-1 text-sm text-[var(--blue-slate)]">
+                    Updates from your links and reports.
+                  </p>
+                </div>
+                <Button variant="secondary" onClick={handleMarkNotificationsRead}>
+                  Mark all as read
+                </Button>
+              </div>
+
+              <Card>
+                <p className="text-sm font-semibold text-[var(--jet-black)]">Preferences</p>
+                <p className="mt-1 text-xs text-[var(--blue-slate)]">
+                  Choose how you hear about each event. Security emails (codes, reset links) always stay on.
+                </p>
+                <div className="mt-3 space-y-2">
+                  {[
+                    ["link.shared", "A link is shared with me"],
+                    ["report.ready", "My report is ready"],
+                  ].map(([eventType, label]) => (
+                    <div key={eventType} className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                      <span>{label}</span>
+                      <span className="flex gap-4">
+                        {[["in_app", "In app"], ["email", "Email"]].map(([field, text]) => (
+                          <label key={field} className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={prefs[eventType][field]}
+                              onChange={(e) => handlePrefChange(eventType, field, e.target.checked)}
+                            />
+                            {text}
+                          </label>
+                        ))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+
+              {loadingView ? (
+                <Skeleton className="h-24" />
+              ) : notifications.length === 0 ? (
+                <Card>
+                  <p className="text-sm text-[var(--blue-slate)]">No notifications yet.</p>
+                </Card>
+              ) : (
+                <div className="space-y-3">
+                  {notifications.map((item) => (
+                    <Card key={item.id} className={item.read_at ? "" : "border-[var(--jet-black)]"}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-semibold text-[var(--jet-black)]">
+                            {NOTIFICATION_TITLES[item.type] || "Notification"}
+                          </p>
+                          <p className="mt-1 text-sm text-[var(--blue-slate)]">{item.body}</p>
+                          <p className="mt-2 text-xs text-[var(--blue-slate)]">
+                            {String(item.created_at || "").replace("T", " ").slice(0, 16)}
+                          </p>
+                        </div>
+                        {!item.read_at && <span className="snip-badge snip-badge-dark">Unread</span>}
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* ADMIN INVITES TAB */}
           {tab === "admin" && isAdmin && (
             <div className="space-y-6">
@@ -1315,6 +1767,84 @@ function HomePage() {
                             </tr>
                           );
                         })}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              )}
+            </div>
+          )}
+          {tab === "emails" && isAdmin && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-semibold text-[var(--jet-black)]">
+                    Email log
+                  </h1>
+                  <p className="mt-1 text-sm text-[var(--blue-slate)]">
+                    Every email Snip tried to send, with the last SMTP answer.
+                  </p>
+                </div>
+                <Button variant="secondary" onClick={handleRetryAllFailed}>
+                  <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>Retry all failed</span>
+                </Button>
+              </div>
+
+              {loadingView ? (
+                <Skeleton className="h-24" />
+              ) : emails.length === 0 ? (
+                <Card>
+                  <p className="text-sm text-[var(--blue-slate)]">No emails yet.</p>
+                </Card>
+              ) : (
+                <Card className="p-0 overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[var(--border-default)] bg-[var(--surface-subtle)] text-xs font-medium text-[var(--blue-slate)]">
+                          <th className="px-4 py-3">Template</th>
+                          <th className="px-4 py-3">Recipient</th>
+                          <th className="px-4 py-3">Attempt</th>
+                          <th className="px-4 py-3">Last SMTP response</th>
+                          <th className="px-4 py-3">Next try</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
+                        {emails.map((mail) => (
+                          <tr key={mail.id}>
+                            <td className="px-4 py-3">{mail.template}</td>
+                            <td className="px-4 py-3">{mail.recipient}</td>
+                            <td className="px-4 py-3">{mail.attempt}/4</td>
+                            <td className="px-4 py-3 text-xs text-[var(--blue-slate)]">
+                              {mail.last_response}
+                            </td>
+                            <td className="px-4 py-3 text-xs">
+                              {mail.status === "retrying" && mail.next_attempt_at
+                                ? new Date(mail.next_attempt_at).toLocaleTimeString()
+                                : "-"}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="snip-badge snip-badge-slate capitalize">
+                                {mail.status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              {mail.status === "failed" && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => handleRetryEmail(mail.id)}
+                                >
+                                  <RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />
+                                  <span>Retry</span>
+                                </Button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
                       </tbody>
                     </table>
                   </div>

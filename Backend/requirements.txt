@@ -9,3 +9,5 @@ boto3
 qrcode[pil]
 redis
 pika
+reportlab
+httpx

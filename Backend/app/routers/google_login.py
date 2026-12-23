@@ -86,6 +86,16 @@ def google_login():
 # ---------- step 2: Google sends the user back here ----------
 @router.get("/callback")
 def google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    # This is a full browser page, so show failures on the sign-in screen, not as JSON.
+    try:
+        return finish_login(request, code, state, error)
+    except HTTPException as failure:
+        query = urlencode({"google_error": failure.detail})
+        return RedirectResponse(f"{FRONTEND_URL.rstrip('/')}/login?{query}",
+                                status_code=302)
+
+
+def finish_login(request, code, state, error):
     client_id, client_secret, redirect_uri = settings()
     if error:
         raise HTTPException(400, f"Google returned an error: {error}")

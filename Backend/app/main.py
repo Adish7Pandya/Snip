@@ -12,6 +12,7 @@ from app.routers.links import router as links_router
 from app.routers.notifications import router as notifications_router
 from app.routers.redirect import router as redirect_router
 from app.routers.reports import router as reports_router
+from app.routers.screens import router as screens_router
 from app.routers.shares import router as shares_router
 from app.routers.workspaces import router as workspaces_router
 from app.services.clicks import flush_click_buffer
@@ -59,4 +60,6 @@ app.include_router(links_router)
 app.include_router(shares_router)
 app.include_router(reports_router)
 app.include_router(notifications_router)
+# Read-only endpoints for the UI screens; must stay above the catch-all redirect.
+app.include_router(screens_router)
 app.include_router(redirect_router)

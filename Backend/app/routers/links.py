@@ -1,6 +1,7 @@
 """Create and manage short links inside workspaces."""
 
 import logging
+import re
 import secrets
 import string
 from typing import Literal
@@ -21,6 +22,21 @@ from app.services.trash import publish_trash_message
 router = APIRouter(prefix="/links")
 BASE62 = string.ascii_letters + string.digits
 logger = logging.getLogger(__name__)
+
+# AC5: words that would clash with app or API paths.
+RESERVED_ALIASES = {"admin", "api", "app", "auth", "login", "logout", "signup", "home",
+                    "links", "workspaces", "reports", "notifications", "people", "invites",
+                    "invite", "console", "static", "assets", "help", "settings", "docs",
+                    "verify", "reset", "forgot", "magic", "preview", "health"}
+
+
+def _check_alias(alias, role):
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", alias):
+        raise HTTPException(422, "Aliases use letters, numbers and hyphens, up to 40 characters")
+    if alias.lower() in RESERVED_ALIASES:
+        raise HTTPException(422, f"snip.to/{alias} is a reserved word")
+    if len(alias) <= 3 and role != "coordinator":
+        raise HTTPException(422, "Short aliases are for Coordinators")
 
 
 def _new_code():
@@ -50,6 +66,9 @@ def create_link(body: LinkCreate, user=Depends(current_user)):
         if role not in {"coordinator", "member"}:
             raise HTTPException(403, "workspace member or coordinator role required")
 
+    alias = (body.alias or "").strip()
+    if alias:
+        _check_alias(alias, role)
     # If two links happen to pick the same code, try again with a new one.
     for attempt in range(5):
         try:
@@ -60,9 +79,12 @@ def create_link(body: LinkCreate, user=Depends(current_user)):
                     "(workspace_id, owner_id, code, destination, title) "
                     "VALUES (%s, %s, %s, %s, %s) RETURNING *",
                     (body.workspace_id, user["id"],
-                     _new_code(), body.destination, body.title),
+                     alias or _new_code(), body.destination, body.title),
                 ).fetchone()
         except UniqueViolation:
+            # Codes of links in Trash stay reserved too.
+            if alias:
+                raise HTTPException(409, f"snip.to/{alias} is already taken")
             if attempt == 4:
                 raise HTTPException(503, "could not generate a unique short code")
 
@@ -74,7 +96,10 @@ def list_links(workspace_id: UUID, user=Depends(current_user)):
         # Only live links (not in Trash) of this workspace and company.
         return db.execute(
             "SELECT l.id, l.code, l.title, l.destination, l.created_at, "
-            "l.owner_id, u.full_name AS owner_name FROM links l "
+            "l.owner_id, u.full_name AS owner_name, "
+            "(u.disabled_at IS NOT NULL) AS owner_disabled, "
+            "(SELECT count(*) FROM clicks c WHERE c.link_id = l.id "
+            "AND c.clicked_at > now() - interval '30 days') AS clicks_30d FROM links l "
             "JOIN workspaces w ON w.id = l.workspace_id "
             "JOIN users u ON u.id = l.owner_id AND u.company_id = w.company_id "
             "WHERE w.company_id = %s AND l.workspace_id = %s "
@@ -91,9 +116,11 @@ def list_trash(workspace_id: UUID, user=Depends(current_user)):
         # Trash view: deleted links still inside the 30-day restore window.
         return db.execute(
             "SELECT l.id, l.workspace_id, l.code, l.title, l.destination, "
-            "l.owner_id, l.created_at, l.deleted_at, u.full_name AS owner_name "
+            "l.owner_id, l.created_at, l.deleted_at, u.full_name AS owner_name, "
+            "d.full_name AS deleted_by_name "
             "FROM links l JOIN workspaces w ON w.id = l.workspace_id "
             "JOIN users u ON u.id = l.owner_id "
+            "LEFT JOIN users d ON d.id = l.deleted_by "
             "WHERE l.workspace_id = %s AND w.company_id = %s "
             "AND l.deleted_at IS NOT NULL "
             "AND l.deleted_at > now() - interval '30 days' "
@@ -145,6 +172,19 @@ def update_link(link_id: UUID, body: LinkUpdate, user=Depends(current_user)):
         if values.get("title") is not None:
             updates.append("title = %s")
             params.append(values["title"])
+        if values.get("owner_id") is not None:
+            if role != "coordinator":
+                raise HTTPException(403, "only a coordinator can change the owner")
+            owner = db.execute(
+                "SELECT 1 FROM workspace_members wm JOIN users u ON u.id = wm.user_id "
+                "WHERE wm.workspace_id = %s AND u.id = %s AND u.disabled_at IS NULL "
+                "AND wm.role IN ('coordinator', 'member')",
+                (link["workspace_id"], values["owner_id"]),
+            ).fetchone()
+            if not owner:
+                raise HTTPException(422, "new owner must be a member of this workspace")
+            updates.append("owner_id = %s")
+            params.append(values["owner_id"])
         if not updates:
             return link
 

@@ -107,6 +107,9 @@ def mark_failed(db, report_id, message):
 def failure_count(properties):
     """Count how many times this message came back from the retry queues."""
     headers = getattr(properties, "headers", None) or {}
+    # Our own counter: x-death is lost because each retry is a freshly published message.
+    if headers.get("failures"):
+        return int(headers["failures"])
     deaths = headers.get("x-death") or []
     total = 0
     for death in deaths:
@@ -215,6 +218,7 @@ def handle_report(channel, method, envelope, properties=None):
             envelope["type"],
             envelope["payload"],
             event_id=event_id,
+            headers={"failures": failures},
         )
         channel.basic_ack(delivery_tag=method.delivery_tag)
         return

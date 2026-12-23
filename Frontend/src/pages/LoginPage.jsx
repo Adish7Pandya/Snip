@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, KeyRound, Mail, Sparkles } from "lucide-react";
 import { login, requestMagicLink, requestOtp } from "../api.js";
 import Alert from "../components/Alert.jsx";
@@ -8,13 +8,19 @@ import Button from "../components/Button.jsx";
 import Field from "../components/Field.jsx";
 import PasswordField from "../components/PasswordField.jsx";
 
+// Google sign-in must start on the same host as its callback (GOOGLE_REDIRECT_URI),
+// otherwise the browser does not send the sign-in cookie back.
+const GOOGLE_LOGIN_URL = "http://localhost:8000/auth/google/login";
+
 function LoginPage() {
   const navigate = useNavigate();
   const [mode, setMode] = useState("password"); // "password" | "otp" | "magic"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [params] = useSearchParams();
+  // A failed Google sign-in comes back here with the reason in the address.
+  const [error, setError] = useState(params.get("google_error") || "");
   const [info, setInfo] = useState("");
 
   async function handleSubmit(event) {
@@ -26,7 +32,8 @@ function LoginPage() {
     try {
       if (mode === "password") {
         await login({ email, password });
-        navigate("/home");
+        // The password is only step one; the emailed code finishes sign-in.
+        navigate(`/verify?email=${encodeURIComponent(email)}`);
       } else if (mode === "otp") {
         await requestOtp(email);
         navigate(`/verify?email=${encodeURIComponent(email)}`);
@@ -130,7 +137,7 @@ function LoginPage() {
 
         {/* Google sign-in is a full-page redirect handled by the backend. */}
         <a
-          href="/auth/google/login"
+          href={GOOGLE_LOGIN_URL}
           className="inline-flex w-full items-center justify-center gap-2 rounded-[var(--r-control)] border border-[var(--border-default)] px-4 py-2 text-sm font-medium text-[var(--jet-black)] hover:bg-[var(--surface-subtle)] transition-colors"
         >
           Continue with Google

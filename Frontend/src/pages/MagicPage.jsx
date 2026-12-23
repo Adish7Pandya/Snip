@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { magicLogin } from "../api.js";
@@ -10,6 +10,8 @@ function MagicPage() {
   const navigate = useNavigate();
   const token = params.get("token") || "";
   const [error, setError] = useState("");
+  // A sign-in link works only once, so remember the request and never send it twice.
+  const signIn = useRef(null);
 
   useEffect(() => {
     if (!token) {
@@ -18,7 +20,11 @@ function MagicPage() {
     }
 
     let cancelled = false;
-    magicLogin(token)
+    // React runs effects twice in development; the second run reuses the first request.
+    if (signIn.current?.token !== token) {
+      signIn.current = { token, promise: magicLogin(token) };
+    }
+    signIn.current.promise
       .then(() => {
         if (!cancelled) navigate("/home", { replace: true });
       })

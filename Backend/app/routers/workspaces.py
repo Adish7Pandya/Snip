@@ -72,7 +72,11 @@ def list_workspaces(user=Depends(current_user)):
     with pool.connection() as db:
         # Only workspaces this user belongs to, and not archived ones.
         return db.execute(
-            "SELECT w.id, w.name, w.description, w.created_at, wm.role "
+            "SELECT w.id, w.name, w.description, w.created_at, wm.role, "
+            "(SELECT count(*) FROM links l WHERE l.workspace_id = w.id "
+            "AND l.deleted_at IS NULL) AS links_count, "
+            "(SELECT count(*) FROM workspace_members m "
+            "WHERE m.workspace_id = w.id) AS people_count "
             "FROM workspaces w JOIN workspace_members wm "
             "ON wm.workspace_id = w.id "
             "WHERE w.company_id = %s AND w.archived_at IS NULL "

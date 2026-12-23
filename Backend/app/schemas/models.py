@@ -55,11 +55,15 @@ class LinkCreate(BaseModel):
     destination: str
     workspace_id: UUID
     title: str = ""
+    # AC5: optional custom short code.
+    alias: str | None = None
 
 
 class LinkUpdate(BaseModel):
     destination: str | None = None
     title: str | None = None
+    # Coordinators can hand a link to someone else.
+    owner_id: UUID | None = None
 
 
 class ShareCreate(BaseModel):
@@ -72,6 +76,12 @@ class InviteCreate(BaseModel):
     email: str
     full_name: str
     role: Literal["coordinator", "member", "viewer"]
+    # AC3: how long the invite link works: 24 h, 48 h or 7 days.
+    expires_hours: Literal[24, 48, 168] = 24
+
+
+class InviteAccept(BaseModel):
+    password: str = Field(min_length=12, max_length=72)
 
 
 class ReportCreate(BaseModel):

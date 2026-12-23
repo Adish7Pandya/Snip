@@ -44,7 +44,7 @@ There are two kinds of traffic:
 
 ## Core ideas
 
-**Multi-tenancy by email domain.** A company is identified by its email domain, for example `@acme.in`. Every user belongs to exactly one company. Workspace and link queries are filtered by the signed-in user's company, so one company can never read another's data. Public email domains such as gmail.com can't create a company, and invites only work for addresses on the company's own domain.
+**Multi-tenancy by email domain.** A company is identified by its email domain, for example `@acme.in`. Every user belongs to exactly one company. Workspace and link queries are filtered by the signed-in user's company, so one company can never read another's data. Public and disposable email domains such as yahoo.co.in or outlook.com can't create a company (see `Backend/app/core/email_domains.py`). Gmail is the exception: each Gmail address gets its own private one-person company, and invites only work for addresses on the company's own domain.
 
 **Roles.** There are two levels. The *company role* is set at signup or invite time. The *workspace role* decides what someone can do inside one workspace.
 
@@ -84,7 +84,7 @@ sequenceDiagram
 
 ### 2. Sign in
 
-There are several ways in, and all of them end in the same session: email and password, an emailed sign-in code, a magic link, and Google sign-in. Error messages never reveal whether an email has an account. Forgot-password works through an emailed code. Logout ends the session.
+There are several ways in, and all of them end in the same session: email and password followed by an emailed code, an emailed sign-in code alone, a magic link, and Google sign-in. Error messages never reveal whether an email has an account. Forgot-password works through an emailed code. Logout ends the session.
 
 ### 3. Inviting a teammate (magic link)
 

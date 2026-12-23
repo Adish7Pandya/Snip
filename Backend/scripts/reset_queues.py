@@ -10,7 +10,8 @@ Stop the workers first, then start them again afterwards.
 
 from app.core import queue
 
-QUEUES_TO_DELETE = list(queue.EMAIL_RETRY_QUEUES) + [queue.TRASH_DELAY_QUEUE]
+QUEUES_TO_DELETE = (list(queue.EMAIL_RETRY_QUEUES) + list(queue.REPORT_RETRY_QUEUES)
+                    + [queue.TRASH_DELAY_QUEUE])
 
 
 def main():

@@ -59,21 +59,21 @@ def check_otp(db, email, code):
                    (row["user_id"],))
         return "expired", None
 
+    # AC2: after MAX_TRIES wrong guesses the code is dead, even if the next one is correct.
+    if row["attempts"] >= MAX_TRIES:
+        db.execute("DELETE FROM email_codes WHERE user_id = %s AND purpose = 'otp'",
+                   (row["user_id"],))
+        return "invalidated", None
+
     # A correct code is accepted before counting a wrong attempt.
     if hmac.compare_digest(row["code_hash"], hash_code(code)):
         db.execute("DELETE FROM email_codes WHERE user_id = %s AND purpose = 'otp'",
                    (row["user_id"],))
         return "ok", row["user_id"]
 
-    attempts = row["attempts"] + 1
-    if attempts > MAX_TRIES:
-        db.execute("DELETE FROM email_codes WHERE user_id = %s AND purpose = 'otp'",
-                   (row["user_id"],))
-        return "invalidated", None
-
-    db.execute("UPDATE email_codes SET attempts = %s "
+    db.execute("UPDATE email_codes SET attempts = attempts + 1 "
                "WHERE user_id = %s AND purpose = 'otp'",
-               (attempts, row["user_id"]))
+               (row["user_id"],))
     return "wrong", None
 
 

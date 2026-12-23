@@ -3,17 +3,17 @@ import Logo from "./Logo.jsx";
 
 function AuthLayout({ title, subtitle, footer, children }) {
   return (
-    <div className="min-h-screen bg-[var(--light-cyan)] px-4 py-8 flex flex-col justify-center">
+    <div className="flex min-h-screen bg-[#f7f9fc]">
+      <aside className="hidden w-[380px] shrink-0 flex-col justify-center gap-4 bg-[#0f1429] p-10 lg:flex">
+        <span className="w-fit rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white">s/ snip</span>
+        <h2 className="text-3xl font-semibold !text-white">Short links your whole team can trust</h2>
+        <p className="text-sm leading-6 text-slate-300">One company per email domain. Workspaces for every campaign, QR codes for posters, and click reports.</p>
+      </aside>
+      <div className="flex flex-1 flex-col justify-center px-4 py-8">
       <div className="mx-auto w-full max-w-[440px] animate-fade-up">
         <div className="mb-6 flex items-center justify-between">
           <Link to="/login" className="inline-flex items-center">
             <Logo />
-          </Link>
-          <Link
-            to="/design"
-            className="text-xs font-medium text-[var(--blue-slate)] hover:text-[var(--jet-black)] transition-colors"
-          >
-            Design system
           </Link>
         </div>
 
@@ -36,6 +36,7 @@ function AuthLayout({ title, subtitle, footer, children }) {
             {footer}
           </div>
         )}
+      </div>
       </div>
     </div>
   );

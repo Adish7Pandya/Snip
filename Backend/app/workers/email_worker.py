@@ -106,6 +106,19 @@ def write_log(db, envelope, to, attempt, status, response, delay_seconds=None):
     )
 
 
+def email_turned_off(db, envelope):
+    """True when the recipient switched this kind of email off."""
+    payload = envelope["payload"]
+    user_id = payload.get("shared_with_user_id") or payload.get("requested_by")
+    if envelope["type"] not in ("link.shared", "report.ready") or not user_id:
+        return False
+    row = db.execute(
+        "SELECT email FROM notification_prefs WHERE user_id = %s AND event_type = %s",
+        (user_id, envelope["type"]),
+    ).fetchone()
+    return row is not None and not row["email"]
+
+
 def send_once(db, envelope, to, subject, text, attempt):
     """Claim the event and send it in ONE transaction; return False if duplicate."""
     with db.transaction():
@@ -171,7 +184,8 @@ def handle_message(channel, method, properties, body):
 
     try:
         with pool.connection() as db:
-            send_once(db, envelope, to, subject, text, attempt)
+            if not email_turned_off(db, envelope):
+                send_once(db, envelope, to, subject, text, attempt)
     except Exception as error:
         handle_failure(channel, method, envelope, to, attempt, priority, error)
         return

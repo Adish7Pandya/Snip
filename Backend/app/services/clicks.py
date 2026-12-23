@@ -8,10 +8,11 @@ from collections import deque
 from starlette.requests import Request
 
 from app.core import queue
-from app.core.queue import CLICKS_EXCHANGE, CLICKS_QUEUE
+from app.core.queue import CLICKS_EXCHANGE
 
 logger = logging.getLogger(__name__)
-BOT_WORDS = ("bot", "crawler", "spider", "preview", "facebookexternalhit")
+BOT_WORDS = ("bot", "crawler", "spider", "preview", "facebookexternalhit",
+             "whatsapp", "telegram", "discord")
 CLICK_BUFFER_MAX = 1000
 
 _pending = deque()
@@ -71,7 +72,7 @@ def flush_click_buffer():
 
             try:
                 queue.publish(
-                    CLICKS_EXCHANGE, CLICKS_QUEUE, "click.recorded", payload
+                    CLICKS_EXCHANGE, "click.recorded", "click.recorded", payload
                 )
             except Exception:
                 logger.debug("RabbitMQ still down; %s clicks waiting", len(_pending))
@@ -104,7 +105,7 @@ def publish_click(payload):
     flush_click_buffer()
     try:
         return queue.publish(
-            CLICKS_EXCHANGE, CLICKS_QUEUE, "click.recorded", payload
+            CLICKS_EXCHANGE, "click.recorded", "click.recorded", payload
         )
     except Exception:
         # Never fail a redirect because of the broker: hold the click and retry later.

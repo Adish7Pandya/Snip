@@ -69,8 +69,10 @@ export const getEmailLog = () => request("/admin/emails");
 export const retryEmail = (emailId) =>
   post(`/admin/emails/${encodeURIComponent(emailId)}/retry`, {});
 export const retryFailedEmails = () => post("/admin/emails/retry-failed", {});
-export const acceptInvite = (token) =>
+export const previewInvite = (token) =>
   request(`/invites/${encodeURIComponent(token)}`);
+export const acceptInvite = (token, password) =>
+  post(`/invites/${encodeURIComponent(token)}/accept`, { password });
 export const getWorkspaces = () => request("/workspaces");
 export const createWorkspace = (details) => {
   if (typeof details === "string") {
@@ -167,3 +169,8 @@ export async function getQrImage(linkId, format) {
 export function magicLogin(token) {
   return request(`/auth/magic?token=${encodeURIComponent(token)}`);
 }
+
+// Plain helpers for the newer screens.
+export const get = (path) => request(path);
+export const send = (method, path, body) =>
+  request(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });

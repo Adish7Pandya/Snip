@@ -2,105 +2,80 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
-  ArrowRight,
   CheckCircle2,
-  ExternalLink,
   Link2Off,
   Loader2,
   Trash2,
 } from "lucide-react";
-import { acceptInvite } from "../api.js";
+import { acceptInvite, previewInvite } from "../api.js";
+import PasswordField from "../components/PasswordField.jsx";
+import PasswordRequirements from "../components/PasswordRequirements.jsx";
 import Alert from "../components/Alert.jsx";
 import AuthLayout from "../components/AuthLayout.jsx";
 import Button from "../components/Button.jsx";
-import CustomShortLinkBox from "../components/CustomShortLinkBox.jsx";
 
 export function InviteAcceptPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const token = params.get("token") || "";
-  const [status, setStatus] = useState("loading");
-  const [message, setMessage] = useState("");
+  const [invite, setInvite] = useState(null);
+  const [message, setMessage] = useState(token ? "" : "This is an invalid link");
+  const [password, setPassword] = useState("");
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!token) {
-      setStatus("error");
-      setMessage("Invite token is missing. Ask your admin for a fresh invite link.");
-      return;
-    }
-
+    if (!token) return undefined;
     let cancelled = false;
-    acceptInvite(token)
-      .then(() => {
-        if (!cancelled) {
-          setStatus("ok");
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setStatus("error");
-          setMessage(
-            error.message || "This invite link is no longer valid. Ask your admin to resend.",
-          );
-        }
-      });
-
+    previewInvite(token)
+      .then((data) => !cancelled && setInvite(data))
+      .catch((error) => !cancelled && setMessage(error.message));
     return () => {
       cancelled = true;
     };
   }, [token]);
 
+  async function submit(event) {
+    event.preventDefault();
+    setFormError("");
+    setBusy(true);
+    try {
+      await acceptInvite(token, password);
+      navigate("/home", { replace: true });
+    } catch (error) {
+      if (error.status === 410) setMessage(error.message);
+      else setFormError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (message) {
+    return (
+      <AuthLayout title={message} subtitle="Invite links work once and only for a limited time.">
+        <Link to="/login" className="snip-btn snip-btn-secondary w-full">Go to sign in</Link>
+      </AuthLayout>
+    );
+  }
+
   return (
     <AuthLayout
-      title={
-        status === "loading"
-          ? "Accepting invite"
-          : status === "ok"
-            ? "Welcome to Snip"
-            : "Invite unavailable"
-      }
-      subtitle={
-        status === "loading"
-          ? "Verifying your one-time invite link."
-          : status === "ok"
-            ? "Your email is verified and your session is active."
-            : "This link cannot be used."
-      }
+      title={invite ? `Join ${invite.company_name}` : "Checking your invite…"}
+      subtitle={invite ? `You were invited as ${invite.role}. Set a password to finish.` : ""}
     >
-      {status === "loading" && (
-        <div className="flex items-center justify-center gap-2.5 py-6 text-sm text-[var(--blue-slate)]">
-          <Loader2 size={18} strokeWidth={1.75} className="animate-spin" aria-hidden="true" />
-          <span>Checking invite link...</span>
-        </div>
-      )}
-
-      {status === "ok" && (
-        <div className="space-y-4">
+      {invite && (
+        <form onSubmit={submit} className="space-y-4">
           <Alert type="success">
             <span className="inline-flex items-center gap-1.5 font-medium">
-              <CheckCircle2 size={15} strokeWidth={1.75} aria-hidden="true" />
-              Account verified. You are signed in.
+              <CheckCircle2 size={15} aria-hidden="true" />
+              {invite.email} · email verified
             </span>
           </Alert>
-          <Button fullWidth onClick={() => navigate("/home")}>
-            <span>Go to workspace</span>
-            <ArrowRight size={15} strokeWidth={1.75} aria-hidden="true" />
-          </Button>
-        </div>
-      )}
-
-      {status === "error" && (
-        <div className="space-y-4">
-          <Alert type="error">
-            <span className="inline-flex items-center gap-1.5">
-              <AlertCircle size={15} strokeWidth={1.75} aria-hidden="true" />
-              {message}
-            </span>
-          </Alert>
-          <Link to="/login" className="snip-btn snip-btn-secondary w-full">
-            Back to sign in
-          </Link>
-        </div>
+          <Alert type="error">{formError}</Alert>
+          <PasswordField id="invite-password" label="Password" placeholder="At least 12 characters" required minLength={12} maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordRequirements password={password} email={invite.email} />
+          <Button type="submit" fullWidth busy={busy}>Set password and sign in</Button>
+        </form>
       )}
     </AuthLayout>
   );
@@ -108,38 +83,11 @@ export function InviteAcceptPage() {
 
 export function PublicPreviewPage() {
   const { code = "" } = useParams();
-
-  return (
-    <AuthLayout
-      title={`snip.to/${code}+`}
-      subtitle="Link preview is not yet available from the backend API."
-      footer={
-        <Link to="/login" className="font-medium text-[var(--jet-black)] hover:underline">
-          Go to Snip
-        </Link>
-      }
-    >
-      <div className="space-y-4">
-        <CustomShortLinkBox
-          prefix="snip.to/"
-          value={code}
-          readOnly
-          showCopy
-          ariaLabel="Short link preview"
-        />
-        <Alert type="info">
-          Opening this short code directly redirects through the backend server when active.
-        </Alert>
-        <a
-          href={`/${encodeURIComponent(code)}`}
-          className="snip-btn snip-btn-primary w-full"
-        >
-          <span>Continue to destination</span>
-          <ExternalLink size={15} strokeWidth={1.75} aria-hidden="true" />
-        </a>
-      </div>
-    </AuthLayout>
-  );
+  useEffect(() => {
+    const base = import.meta.env.VITE_SHORT_LINK_BASE_URL || "http://localhost:8000";
+    window.location.replace(`${base}/${encodeURIComponent(code)}+`);
+  }, [code]);
+  return <p className="p-8 text-sm">Opening preview…</p>;
 }
 
 export function PublicErrorPage({ expired = false }) {

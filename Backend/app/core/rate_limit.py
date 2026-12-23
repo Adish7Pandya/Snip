@@ -117,3 +117,21 @@ def check_rate_limit(ip_address, code, now=None):
         }
 
     return decision
+
+
+EMAIL_REQUEST_LIMIT = 5
+EMAIL_REQUEST_WINDOW = 15 * 60
+
+
+def check_daily_limit(name, limit, window_seconds):
+    """Count one action; return 0 if allowed, else the seconds to wait."""
+    key = "snip:limit:" + hashlib.sha256(name.encode()).hexdigest()
+    try:
+        hits = redis.incr(key)
+        if hits == 1:
+            redis.expire(key, window_seconds)
+        if hits > limit:
+            return max(1, redis.ttl(key))
+    except RedisError:
+        logger.exception("Redis limit check failed; allowing request")
+    return 0

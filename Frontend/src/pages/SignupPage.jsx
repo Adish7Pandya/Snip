@@ -40,7 +40,7 @@ function SignupPage() {
 
   return (
     <AuthLayout
-      title="Create your company"
+      title="Set up Snip for your team"
       subtitle="Your work email domain identifies your team. Personal domains are not allowed."
       footer={
         <>
@@ -79,7 +79,7 @@ function SignupPage() {
           label="Work email"
           type="email"
           placeholder="priya@acme.in"
-          hint="Use your company domain, not gmail.com, yahoo.com, or outlook.com."
+          hint="Use your work email. Gmail, Yahoo, Outlook and other public providers are refused."
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}

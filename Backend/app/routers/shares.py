@@ -39,12 +39,18 @@ def create_share(link_id: UUID, body: ShareCreate, user=Depends(current_user)):
         if target and target["email_verified_at"] is None:
             raise HTTPException(
                 422,
-                "invited Viewer has not accepted the invite",
+                "Viewer has not accepted their invite",
             )
         # Members belong in the workspace; sharing is for outside Viewers.
         if not target:
+            other = db.execute(
+                "SELECT role FROM users WHERE lower(email) = %s AND company_id = %s",
+                (body.email.lower(), user["company_id"]),
+            ).fetchone()
+            if other and other["role"] in ("member", "coordinator"):
+                raise HTTPException(422, "Add Members to the workspace instead")
             message = (
-                "add them to the workspace instead"
+                "Add Members to the workspace instead"
                 if role == "member"
                 else "target must be an active, verified Viewer in your company"
             )
@@ -123,6 +129,9 @@ def shared_with_me(user=Depends(current_user)):
         return db.execute(
             "SELECT l.id, l.workspace_id, l.code, l.title, l.destination, l.created_at, "
             "w.name AS workspace_name, sharer.full_name AS shared_by, "
+            "s.created_at AS shared_at, "
+            "(SELECT count(*) FROM clicks c WHERE c.link_id = l.id "
+            "AND c.clicked_at > now() - interval '30 days') AS clicks_30d, "
             "s.expires_at AS access_ends FROM link_shares s "
             "JOIN links l ON l.id = s.link_id "
             "JOIN workspaces w ON w.id = l.workspace_id "

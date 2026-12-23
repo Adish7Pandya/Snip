@@ -17,6 +17,9 @@ MAIL_FROM = os.getenv(
     "SMTP_FROM", os.getenv("MAIL_FROM", "Snip <no-reply@snip.to>")
 )
 
+# AC1 says public providers (Gmail too) cannot create a company. Set to true to allow Gmail.
+ALLOW_GMAIL_SIGNUP = os.getenv("ALLOW_GMAIL_SIGNUP", "").lower() in {"1", "true", "yes"}
+
 # frontend pages used by email links
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 SHORT_BASE_URL = os.getenv("SHORT_BASE_URL", "http://localhost:8000").rstrip("/")

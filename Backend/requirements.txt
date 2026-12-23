@@ -3,7 +3,7 @@ uvicorn[standard]
 psycopg[binary,pool]
 python-dotenv
 bcrypt
-PyJWT
+PyJWT[crypto]
 requests
 boto3
 qrcode[pil]
